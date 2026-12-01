@@ -1,9 +1,6 @@
-# ZAP baseline tuning. The app runs plain HTTP in CI (TLS + some headers live at nginx in prod).
-# IGNORE = accepted in this context; revisit. Clickjacking/MIME/referrer headers are set in app.ts, so
-# they are NOT ignored here — if those regress, the DAST job should go red.
-# 10035	Strict-Transport-Security: TLS terminates at nginx; HSTS belongs there, not the app.
-10035	IGNORE
-# 10038	Content-Security-Policy: deferred — SPA loads Google Fonts; add a tested CSP at nginx later.
-10038	IGNORE
-# 10063	Permissions-Policy header missing: deferred hardening.
-10063	IGNORE
+# ZAP baseline tuning. Columns (TAB-separated): ruleId <TAB> IGNORE <TAB> URL-pattern (* = all URLs).
+# Clickjacking/MIME/referrer headers are set in app.ts, so they are NOT ignored here.
+# 10035 HSTS: TLS terminates at nginx; HSTS belongs there. 10038 CSP + 10063 Permissions-Policy: deferred.
+10035	IGNORE	*
+10038	IGNORE	*
+10063	IGNORE	*
