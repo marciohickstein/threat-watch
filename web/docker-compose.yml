@@ -30,7 +30,8 @@ services:
         condition: service_healthy
 
   worker:
-    image: threatwatch-app # reuse the image the app service builds
+    build: . # same image as app; build it here too so compose never tries to pull threatwatch-app
+    image: threatwatch-app
     command: ["node", "--import", "tsx", "src/detection/worker.ts"]
     environment:
       DATABASE_URL: postgres://threatwatch:${POSTGRES_PASSWORD:-threatwatch}@postgres:5432/threatwatch
