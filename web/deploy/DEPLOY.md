@@ -61,9 +61,22 @@ curl -fsS http://127.0.0.1:3200/health
 
 ## 3. One-time: GitHub secrets
 
-Settings → Secrets and variables → Actions. Reuse the other repo's values where you can:
-- `SERVER_HOST`, `SERVER_USER`, `SERVER_SSH_KEY`, `SERVER_PORT` — same droplet.
-- `APP_PATH` — **new**: `/home/app/threat-watch` (the clone root; compose lives in its `web/`).
+**Settings → Secrets and variables → Actions → Repository secrets.** The `deploy` job in `web.yml`
+reads these five (all `${{ secrets.* }}`). They may already exist on this repo, carried over from another
+app — reused as-is, **except `APP_PATH`, which you must verify points at this app.**
+
+| Secret | Value for this app | Notes |
+|---|---|---|
+| `SERVER_HOST` | droplet IP or hostname | same droplet → keep as-is |
+| `SERVER_PORT` | SSH port (e.g. `22`) | same droplet → keep as-is |
+| `SERVER_USER` | `app` | the user that owns `/home/app`; must be in the `docker` group |
+| `SERVER_SSH_KEY` | **private** SSH key (PEM) whose public half is in `app`'s `~/.ssh/authorized_keys` | same droplet → keep as-is |
+| `APP_PATH` | `/home/app/threat-watch` | **check this one** — if it still holds another app's path, update it, or the deploy runs `docker compose` in the wrong directory |
+
+To change one: click the secret → **Update** → paste the new value → **Update secret** (values are write-only;
+you can't read an existing one back, so if unsure of `APP_PATH`, just re-enter `/home/app/threat-watch`).
+`SERVER_SSH_KEY` must be the full private key including the `-----BEGIN/END-----` lines. These are repository
+secrets, so they're **not** exposed to workflows triggered by pull requests from forks.
 
 ## 4. Deploy
 
