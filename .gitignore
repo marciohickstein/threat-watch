@@ -8,5 +8,6 @@ agent/build/
 
 # Logs
 *.log
+!agent/tests/fixtures/*.log
 
 # Note: secrets and local state under web/ (certs/, .dev/, .env) are ignored by web/.gitignore.

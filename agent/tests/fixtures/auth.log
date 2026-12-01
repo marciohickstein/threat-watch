@@ -1,0 +1,10 @@
+2026-11-29T00:10:23.776555-03:00 host1 sshd-session[3048172]: Invalid user vw from 127.0.0.1 port 41042
+2026-11-29T00:10:23.987980-03:00 host1 sshd-session[3048172]: pam_unix(sshd:auth): check pass; user unknown
+2026-11-29T00:10:25.745179-03:00 host1 sshd-session[3048172]: Failed password for invalid user vw from 127.0.0.1 port 41042 ssh2
+2026-11-29T00:10:26.328111-03:00 host1 sshd-session[3048172]: Connection closed by invalid user vw 127.0.0.1 port 41042 [preauth]
+2026-11-29T00:11:02.000000-03:00 host1 sudo[100]: marcio : TTY=pts/0 ; COMMAND=/bin/true
+2026-11-29T00:12:00.100000Z host1 sshd[2001]: Accepted publickey for deploy from 2001:db8::1 port 52341 ssh2: ED25519 SHA256:abcdef
+2026-11-29T00:12:30.000000+00:00 host1 sshd[2001]: Received disconnect from 2001:db8::1 port 52341:11: disconnected by user
+2026-11-29T00:13:00.000000-03:00 host1 sshd-session[2002]: Failed password for root from 203.0.113.42 port 52341 ssh2
+2026-11-29T00:13:01.000000-03:00 host1 sshd-session[2002]: Unable to negotiate with 203.0.113.42 port 52341: no matching key exchange method found. Their offer: diffie-hellman-group1-sha1 [preauth]
+Nov 29 13:17:52 host1 sshd[1205776]: Failed none for invalid user rabbitmq from 127.0.0.1 port 55640 ssh2
