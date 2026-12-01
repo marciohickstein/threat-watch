@@ -1,0 +1,10 @@
+{
+  "apiUrl": "https://threatwatch.hickstein.com.br",
+  "source": "auto",
+  "backfill": false,
+  "dbPath": "/var/lib/ssh-monitor/events.db",
+  "credentialPath": "/etc/ssh-monitor/credential.json",
+  "sendIntervalSec": 5,
+  "heartbeatIntervalSec": 60,
+  "logLevel": "info"
+}

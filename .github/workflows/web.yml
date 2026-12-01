@@ -1,0 +1,132 @@
+name: web CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# On main, runs queue (never cancel a deploy mid-flight) so an older commit can't land after a newer one.
+# On PRs, a new run cancels the old one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/backend
+    services:
+      # Matches the hardcoded URL in `npm test`: user/password threatwatch, DB threatwatch_test, host port 5433.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: threatwatch
+          POSTGRES_PASSWORD: threatwatch
+          POSTGRES_DB: threatwatch_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U threatwatch"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/backend/package-lock.json
+      - run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: SCA (npm audit)
+        run: npm audit --audit-level=high
+      - name: Run tests
+        run: npm test
+
+  build-frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+      - run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: SCA (npm audit)
+        run: npm audit --audit-level=high
+      - name: Build
+        run: npm run build
+
+  sast:
+    runs-on: ubuntu-latest
+    container: semgrep/semgrep
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      # Scan the web app + its own workflow. The C++ agent has its own SAST (CodeQL/cppcheck/clang-tidy) in agent.yml.
+      - name: Semgrep
+        run: semgrep scan --config p/default --config p/github-actions --error --metrics=off web .github/workflows/web.yml
+
+  dast:
+    needs: [test-backend, build-frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Start app
+        working-directory: web
+        run: |
+          docker compose up -d --build
+          curl -fsS --retry 30 --retry-all-errors --retry-delay 2 http://localhost:3200/health
+      - name: ZAP baseline
+        uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25 # v0.15.0
+        with:
+          target: http://localhost:3200
+          rules_file_name: .zap/rules.tsv
+          allow_issue_writing: false
+          fail_action: true
+      - name: App logs
+        if: failure()
+        working-directory: web
+        run: docker compose logs
+
+  deploy:
+    needs: [test-backend, build-frontend, sast, dast]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@55dabf81b49d4120609345970c91507e2d734799 # v1.0.0
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ secrets.SERVER_PORT }}
+          script: |
+            # APP_PATH is the threat-watch clone root on the server; compose lives in web/.
+            cd ${{ secrets.APP_PATH }}
+            # Deploy exactly the commit that passed the checks, not whatever main points at now.
+            git fetch origin
+            git checkout --detach ${{ github.sha }}
+            cd web
+            # web/.env (gitignored) sets COMPOSE_FILE=...:docker-compose.prod.yml and POSTGRES_PASSWORD.
+            docker compose up -d --build

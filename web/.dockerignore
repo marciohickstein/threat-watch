@@ -1,0 +1,9 @@
+# Keep secrets and local junk out of the image.
+**/node_modules
+**/dist
+certs/
+.dev/
+.env
+deploy/
+**/*.log
+.git

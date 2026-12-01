@@ -1,0 +1,41 @@
+name: threatwatch
+# Full stack for `docker compose up -d --build` (used by CI DAST and the server deploy).
+# For local dev (backend via `npm run dev`), start only Postgres: `docker compose up -d --wait postgres`.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: threatwatch
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-threatwatch} # dev default; set a real one via .env in production
+      POSTGRES_DB: threatwatch
+    ports: ["127.0.0.1:5433:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "threatwatch"]
+      interval: 2s
+      retries: 15
+
+  app:
+    build: .
+    image: threatwatch-app
+    environment:
+      DATABASE_URL: postgres://threatwatch:${POSTGRES_PASSWORD:-threatwatch}@postgres:5432/threatwatch
+    # Loopback only: nginx fronts it. NEVER "3200:3200" — Docker's iptables rules bypass nginx and ufw,
+    # exposing the unauthenticated /api/alerts and /api/rules to the internet.
+    ports: ["127.0.0.1:3200:3200"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    image: threatwatch-app # reuse the image the app service builds
+    command: ["node", "--import", "tsx", "src/detection/worker.ts"]
+    environment:
+      DATABASE_URL: postgres://threatwatch:${POSTGRES_PASSWORD:-threatwatch}@postgres:5432/threatwatch
+    depends_on:
+      app:
+        condition: service_healthy # /health answers only after migrations have run
+volumes:
+  pgdata:

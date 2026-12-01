@@ -1,0 +1,15 @@
+{
+  "apiUrl": "https://monitor.exemplo.com",
+  "caFile": null,
+  "source": "auto",
+  "logFiles": ["/var/log/auth.log", "/var/log/secure"],
+  "backfill": false,
+  "dbPath": "/var/lib/ssh-monitor/events.db",
+  "credentialPath": "/var/lib/ssh-monitor/credential.json",
+  "batchSize": 100,
+  "sendIntervalSec": 5,
+  "heartbeatIntervalSec": 60,
+  "maxQueueBytes": 104857600,
+  "maxQueueAgeSec": 604800,
+  "logLevel": "info"
+}

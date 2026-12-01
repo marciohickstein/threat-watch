@@ -1,0 +1,12 @@
+# Droplet overlay: survive reboot. The password comes from web/.env (POSTGRES_PASSWORD), which the
+# base compose already reads. Activate automatically on the server by putting this in web/.env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+#   POSTGRES_PASSWORD=<strong-random>
+# Then a bare `docker compose up -d --build` (what the deploy job runs) picks up both files.
+services:
+  postgres:
+    restart: unless-stopped
+  app:
+    restart: unless-stopped
+  worker:
+    restart: unless-stopped

@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+# Queue, identity and config are kept on "remove"; only an explicit purge deletes them.
+# Revoke the agent credential in the central API before purging.
+if [ "$1" = "purge" ]; then
+    rm -rf /var/lib/ssh-monitor /etc/ssh-monitor
+    if getent passwd ssh-monitor >/dev/null; then deluser --system ssh-monitor >/dev/null 2>&1 || true; fi
+fi
+systemctl daemon-reload >/dev/null 2>&1 || true
+exit 0

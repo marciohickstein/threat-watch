@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    if ! getent passwd ssh-monitor >/dev/null; then
+        adduser --system --group --no-create-home --home /var/lib/ssh-monitor --shell /usr/sbin/nologin ssh-monitor
+    fi
+    install -d -o ssh-monitor -g ssh-monitor -m 0700 /var/lib/ssh-monitor
+    chown root:ssh-monitor /etc/ssh-monitor/agent.json
+    chmod 0640 /etc/ssh-monitor/agent.json
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    # Upgrade: restart only if it was running. Fresh install: never start before `register`.
+    if [ -n "$2" ] && systemctl is-active --quiet ssh-monitor-agent; then
+        systemctl restart ssh-monitor-agent || true
+    fi
+fi
+exit 0

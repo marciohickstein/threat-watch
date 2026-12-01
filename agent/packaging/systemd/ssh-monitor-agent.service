@@ -1,0 +1,33 @@
+[Unit]
+Description=SSH Security Monitor Agent
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/ssh-monitor/credential.json
+
+[Service]
+User=ssh-monitor
+Group=ssh-monitor
+# Journal read access. For the file source use a minimal ACL instead (see README).
+SupplementaryGroups=systemd-journal
+ExecStart=/usr/bin/ssh-monitor-agent run
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+StateDirectory=ssh-monitor
+StateDirectoryMode=0700
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

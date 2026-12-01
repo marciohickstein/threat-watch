@@ -1,0 +1,66 @@
+name: agent
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  DEPS: cmake g++ clang clang-tidy cppcheck pkg-config libsystemd-dev libcurl4-openssl-dev libsqlite3-dev nlohmann-json3-dev libgtest-dev python3 openssl curl
+
+jobs:
+  build-test:
+    runs-on: ubuntu-22.04  # oldest priority target: its GLIBC keeps the binary portable to 22.04/24.04/Debian 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $DEPS
+      - run: cmake -S agent -B build -DSSHMON_WERROR=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+      - run: cmake --build build -j
+      - run: ctest --test-dir build --output-on-failure
+      - run: agent/tests/integration/run.sh build/ssh-monitor-agent
+      - run: cppcheck --enable=warning,performance,portability --error-exitcode=1 --inline-suppr -I agent/include agent/src
+      - run: clang-tidy -p build --warnings-as-errors='clang-analyzer-*' -checks='-*,clang-analyzer-*,bugprone-*,-bugprone-easily-swappable-parameters' agent/src/*.cpp agent/src/*/*.cpp
+      - run: cd build && cpack && dpkg-deb --info ssh-monitor-agent_*.deb && ldd ssh-monitor-agent
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-ubuntu22.04-amd64
+          path: build/*.deb
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        san: ["address,undefined", "thread"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $DEPS
+      - run: cmake -S agent -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS="-fsanitize=${{ matrix.san }} -fno-omit-frame-pointer"
+      - run: cmake --build build -j
+      - run: ctest --test-dir build --output-on-failure
+      - run: agent/tests/integration/run.sh build/ssh-monitor-agent
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $DEPS
+      - run: cmake -S agent -B build -DCMAKE_CXX_COMPILER=clang++ -DSSHMON_FUZZ=ON -DBUILD_TESTING=OFF
+      - run: cmake --build build --target fuzz_parser -j
+      - run: build/fuzz_parser -max_total_time=120 -max_len=20000
+
+  codeql:
+    runs-on: ubuntu-24.04
+    permissions:
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: c-cpp
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $DEPS
+      - run: cmake -S agent -B build -DBUILD_TESTING=OFF && cmake --build build -j
+      - uses: github/codeql-action/analyze@v3

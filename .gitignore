@@ -1,0 +1,12 @@
+# Build artifacts
+agent/build/
+**/node_modules/
+**/dist/
+
+# Editor
+.vscode/
+
+# Logs
+*.log
+
+# Note: secrets and local state under web/ (certs/, .dev/, .env) are ignored by web/.gitignore.

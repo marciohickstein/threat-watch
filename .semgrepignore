@@ -1,0 +1,3 @@
+# Dev-only self-signed TLS cert/key (also in .gitignore, so absent in CI checkouts).
+certs/
+web/certs/

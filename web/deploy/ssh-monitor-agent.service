@@ -1,0 +1,18 @@
+# /etc/systemd/system/ssh-monitor-agent.service  (on each MONITORED machine, not necessarily the droplet)
+# Runs as root so it can read journald / /var/log/auth.log.
+# Register ONCE by hand first (it prompts for the enroll token):
+#   ssh-monitor-agent register --config /etc/ssh-monitor/agent.json
+# then: sudo systemctl daemon-reload && sudo systemctl enable --now ssh-monitor-agent
+[Unit]
+Description=ThreatWatch SSH monitor agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/ssh-monitor-agent run --config /etc/ssh-monitor/agent.json
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target

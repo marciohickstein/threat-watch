@@ -1,0 +1,156 @@
+// Detection rules (spec §7) and alert workflow, end to end: batch API -> outbox -> engine -> alerts API.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { after, before, beforeEach, test } from 'node:test';
+import request from 'supertest';
+import { createApp } from '../src/app.js';
+import { hashSecret, migrator, select, sequelize } from '../src/db.js';
+import { checkAgents, processOutbox } from '../src/detection/engine.js';
+
+const app = createApp();
+const credential = 'cred-' + randomUUID();
+let base = Date.parse('2026-11-29T16:00:00Z');
+let port = 40000;
+
+type Alert = { id: string; ruleId: string; count: number; status: string; sourceIp: string; username: string | null; category: string };
+
+const at = (sec: number) => new Date(base + sec * 1000).toISOString();
+const ev = (type: string, ip: string, user: string, sec: number, p = port++) => ({
+  schemaVersion: 1, eventId: randomUUID(), service: 'ssh', eventType: type, timestamp: at(sec),
+  sourceIp: ip, sourcePort: p, username: user, method: 'password',
+});
+async function send(events: object[]) {
+  for (let i = 0; i < events.length; i += 100)
+    await request(app).post('/api/v1/events/batch').set('Authorization', `Bearer ${credential}`).send({ events: events.slice(i, i + 100) }).expect(200);
+  while ((await processOutbox(7)) > 0); // small claims: exercises evaluation across several transactions
+}
+const alerts = async (qs = 'status=all') => (await request(app).get(`/api/alerts?${qs}`).expect(200)).body as Alert[];
+const byRule = async (rule: string) => (await alerts()).filter((a) => a.ruleId === rule);
+
+before(async () => {
+  assert.match(process.env.DATABASE_URL ?? '', /_test$/, 'run via npm test (uses the threatwatch_test database)');
+  await migrator.up();
+});
+beforeEach(async () => {
+  await sequelize.query('TRUNCATE events, outbox, alert_events, alerts, audit_logs, enrollment_tokens, agents, machines, clients CASCADE');
+  const [c] = await select<{ id: string }>(`INSERT INTO clients (name) VALUES ('acme') RETURNING id`);
+  const [m] = await select<{ id: string }>(`INSERT INTO machines (client_id, name, hostname) VALUES ($1, 'web-01', 'srv') RETURNING id`, [c!.id]);
+  await sequelize.query(`INSERT INTO agents (machine_id, credential_hash, last_seen) VALUES ($1, $2, now())`, { bind: [m!.id, hashSecret(credential)] });
+  base += 86_400_000; // each test in its own day, far from the others' windows
+});
+after(() => sequelize.close());
+
+test('brute force: 10 failures in 60 s raise one alert that aggregates; resend and reprocessing are idempotent', async () => {
+  const nine = Array.from({ length: 9 }, (_, i) => ev('authentication_failed', '198.51.100.1', `u${i % 2}`, i * 5));
+  await send(nine);
+  assert.equal((await byRule('brute_force')).length, 0, '9 failures: no alert');
+
+  const tenth = ev('authentication_failed', '198.51.100.1', 'u0', 50);
+  await send([tenth]);
+  let [a] = await byRule('brute_force');
+  assert.equal(a?.count, 10);
+  assert.equal(a?.sourceIp, '198.51.100.1');
+
+  await send([...nine, tenth]); // agent resend: deduplicated, never re-queued
+  await sequelize.query('INSERT INTO outbox (event_id) SELECT id FROM events'); // crash-replay of the whole outbox
+  while ((await processOutbox()) > 0);
+  await send([ev('authentication_failed', '198.51.100.1', 'u0', 55)]);
+  const all = await byRule('brute_force');
+  assert.equal(all.length, 1, 'no repeated alert for the same rule/machine/IP');
+  assert.equal(all[0]!.count, 11);
+
+  // Spread out (one per 10 s) from another IP: never 10 inside 60 s.
+  await send(Array.from({ length: 20 }, (_, i) => ev('authentication_failed', '198.51.100.2', 'x', 100 + i * 10)));
+  assert.equal((await byRule('brute_force')).length, 1);
+});
+
+test('invalid_user + authentication_failed for the same attempt count once', async () => {
+  const pairs = (n: number, from: number) => Array.from({ length: n }, (_, i) => {
+    const p = port++;
+    return [ev('invalid_user', '198.51.100.3', `ghost${i}`, from + i, p), ev('authentication_failed', '198.51.100.3', `ghost${i}`, from + i, p)];
+  }).flat();
+  await send(pairs(9, 0));
+  assert.equal((await byRule('brute_force')).length, 0, '9 attempts logged as 18 lines must not trigger');
+  await send(pairs(1, 20));
+  const [a] = await byRule('brute_force');
+  assert.equal(a?.count, 10);
+});
+
+test('password spraying: 5 distinct users from one IP within 5 min', async () => {
+  await send(['ana', 'bob', 'carol', 'dave'].map((u, i) => ev('authentication_failed', '198.51.100.4', u, i * 60)));
+  assert.equal((await byRule('password_spraying')).length, 0);
+  await send([ev('authentication_failed', '198.51.100.4', 'erin', 290)]);
+  const [a] = await byRule('password_spraying');
+  assert.equal(a?.count, 5);
+  const detail = (await request(app).get(`/api/alerts/${a!.id}`).expect(200)).body;
+  assert.equal(detail.distinctUsers, 5, 'spraying detail reports distinct users, not just attempts');
+  assert.equal((await byRule('brute_force')).length, 0);
+});
+
+test('login after failures alerts; a normal login does not (AC05)', async () => {
+  await send([ev('authentication_accepted', '198.51.100.5', 'deploy', 0)]);
+  await send([...Array.from({ length: 2 }, (_, i) => ev('authentication_failed', '198.51.100.5', 'deploy', 10 + i)),
+    ev('authentication_accepted', '198.51.100.5', 'deploy', 20)]);
+  assert.equal((await alerts()).length, 0, 'typo then success is not an attack');
+
+  await send([...Array.from({ length: 5 }, (_, i) => ev('authentication_failed', '198.51.100.6', 'root', 100 + i)),
+    ev('authentication_accepted', '198.51.100.6', 'root', 120)]);
+  const [a] = await byRule('login_after_failures');
+  assert.equal(a?.username, 'root');
+  assert.equal(a?.count, 6, '5 failures + the accepted login as evidence');
+});
+
+test('alert workflow: acknowledge with comment, resolve, audit trail, final state, new occurrence opens a new alert', async () => {
+  await send(Array.from({ length: 10 }, (_, i) => ev('authentication_failed', '198.51.100.7', 'a', i)));
+  const [a] = await byRule('brute_force');
+  await request(app).patch(`/api/alerts/${a!.id}`).send({ status: 'acknowledged', comment: 'investigando' }).expect(200);
+  await request(app).patch(`/api/alerts/${a!.id}`).send({ status: 'open' }).expect(400);
+  await request(app).patch(`/api/alerts/${a!.id}`).send({ status: 'resolved', comment: 'IP bloqueado no firewall' }).expect(200);
+  await request(app).patch(`/api/alerts/${a!.id}`).send({ status: 'acknowledged' }).expect(409);
+  await request(app).patch(`/api/alerts/${randomUUID()}`).send({ status: 'resolved' }).expect(404);
+
+  const detail = (await request(app).get(`/api/alerts/${a!.id}`).expect(200)).body;
+  assert.equal(detail.status, 'resolved');
+  assert.equal(detail.evidence.length, 10);
+  assert.deepEqual(detail.history.map((h: { action: string; details: { comment: string } }) => [h.action, h.details.comment]),
+    [['alert.acknowledge', 'investigando'], ['alert.resolve', 'IP bloqueado no firewall']]);
+  assert.equal((await alerts()).filter((x) => x.status !== 'resolved').length, 0);
+  assert.equal((await alerts('status=active')).length, 0);
+
+  await send(Array.from({ length: 10 }, (_, i) => ev('authentication_failed', '198.51.100.7', 'a', 30 + i)));
+  const again = await byRule('brute_force');
+  assert.equal(again.length, 2);
+  assert.equal(again.filter((x) => x.status === 'open').length, 1);
+});
+
+test('rules are configurable: disabled rules do not fire, thresholds apply', async () => {
+  await request(app).patch('/api/rules/brute_force').send({ threshold: 3 }).expect(200);
+  await request(app).patch('/api/rules/password_spraying').send({ enabled: false }).expect(200);
+  await request(app).patch('/api/rules/brute_force').send({ threshold: 0 }).expect(400);
+  await request(app).patch('/api/rules/nope').send({ enabled: true }).expect(404);
+  try {
+    await send(['a', 'b', 'c', 'd', 'e'].map((u, i) => ev('authentication_failed', '198.51.100.8', u, i)));
+    assert.equal((await byRule('brute_force')).length, 1);
+    assert.equal((await byRule('password_spraying')).length, 0);
+  } finally {
+    await sequelize.query(`UPDATE detection_rules SET threshold = 10 WHERE id = 'brute_force'; UPDATE detection_rules SET enabled = true WHERE id = 'password_spraying'`);
+  }
+});
+
+test('operational: offline and degraded agents raise warnings that resolve automatically', async () => {
+  await sequelize.query(`UPDATE agents SET last_seen = now() - interval '10 minutes'`);
+  await checkAgents();
+  await checkAgents(); // still offline: same alert
+  let ops = await alerts('category=operational');
+  assert.deepEqual(ops.map((a) => [a.ruleId, a.status]), [['agent_offline', 'open']]);
+  assert.equal((await alerts('category=security')).length, 0, 'operational warnings are separate from attack alerts');
+
+  await request(app).post('/api/v1/agents/heartbeat').set('Authorization', `Bearer ${credential}`).send({ collectorStatus: 'degraded' }).expect(200);
+  await checkAgents();
+  ops = await alerts('category=operational&status=all');
+  assert.deepEqual(ops.map((a) => [a.ruleId, a.status]).sort(), [['agent_degraded', 'open'], ['agent_offline', 'resolved']]);
+
+  await request(app).post('/api/v1/agents/heartbeat').set('Authorization', `Bearer ${credential}`).send({ collectorStatus: 'healthy' }).expect(200);
+  await checkAgents();
+  assert.equal((await alerts('category=operational')).length, 0);
+});
