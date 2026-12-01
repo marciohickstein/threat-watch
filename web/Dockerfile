@@ -3,7 +3,7 @@
 FROM node:24-slim AS frontend
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
+RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build          # -> /frontend/dist
 
@@ -11,7 +11,7 @@ RUN npm run build          # -> /frontend/dist
 FROM node:24-slim AS runtime
 WORKDIR /app/backend
 COPY backend/package.json backend/package-lock.json ./
-RUN npm ci
+RUN npm ci --no-audit --no-fund
 COPY backend/ ./
 COPY --from=frontend /frontend/dist /app/frontend/dist
 
