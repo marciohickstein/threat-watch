@@ -123,6 +123,8 @@ jobs:
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: ${{ secrets.SERVER_PORT }}
+          # Default is 10m; a cold npm ci on the droplet alone took ~5m (both stages, in parallel).
+          command_timeout: 30m
           script: |
             # APP_PATH is the threat-watch clone root on the server; compose lives in web/.
             cd ${{ secrets.APP_PATH }}
