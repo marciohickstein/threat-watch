@@ -77,10 +77,11 @@ adminApi.get('/dashboard', async (req, res) => {
          FROM events WHERE occurred_at > ${since} AND source_ip IS NOT NULL
         GROUP BY 1 ORDER BY count(*) DESC LIMIT 500`),
   ]);
-  // Private/loopback/unknown IPs have no location: left off the map.
+  // Private/loopback/unknown IPs have no location: left off the map. geoip-lite reports [0, 0] when it knows
+  // only the country, which would plot a point in the sea off Africa.
   const geo = ipCounts.flatMap((r) => {
     const g = geoip.lookup(r.ip);
-    return g ? [{ ...r, ll: g.ll, country: g.country, city: g.city }] : [];
+    return g && (g.ll[0] || g.ll[1]) ? [{ ...r, ll: g.ll, country: g.country, city: g.city }] : [];
   });
   res.json({ hours, byType, topIps, topUsers, perHour, geo });
 });
