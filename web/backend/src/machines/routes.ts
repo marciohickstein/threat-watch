@@ -1,4 +1,7 @@
 import { Router } from 'express';
+// shortcut: geoip-lite keeps its bundled GeoLite DB in RAM (~115 MB RSS) and ages with the package; switch to a
+// refreshed MaxMind mmdb (`npm run updatedb` with a license key) if accuracy or memory starts to matter.
+import geoip from 'geoip-lite';
 import { select } from '../db.js';
 import { EVENT_TYPES } from '../events/validate.js';
 
@@ -56,7 +59,7 @@ adminApi.get('/events', async (req, res) => {
 adminApi.get('/dashboard', async (req, res) => {
   const hours = Math.min(Math.max(Number(req.query.hours) || 24, 1), 24 * 90);
   const since = `now() - make_interval(hours => ${hours})`; // hours is a clamped integer, safe to inline
-  const [byType, topIps, topUsers, perHour] = await Promise.all([
+  const [byType, topIps, topUsers, perHour, ipCounts] = await Promise.all([
     select(`SELECT type, count(*)::int n FROM events WHERE occurred_at > ${since} GROUP BY type`),
     select(`SELECT host(source_ip) ip, count(*)::int n FROM events
              WHERE occurred_at > ${since} AND type IN ('authentication_failed','invalid_user') AND source_ip IS NOT NULL
@@ -67,6 +70,17 @@ adminApi.get('/dashboard', async (req, res) => {
     select(`SELECT date_trunc('hour', occurred_at) AS hour, count(*) FILTER (WHERE type IN ('authentication_failed','invalid_user'))::int failures,
                    count(*) FILTER (WHERE type = 'authentication_accepted')::int accepted
               FROM events WHERE occurred_at > ${since} GROUP BY 1 ORDER BY 1`),
+    // Map points: every source IP in the window, failures and accepted logins counted apart.
+    select<{ ip: string; failures: number; accepted: number }>(
+      `SELECT host(source_ip) ip, count(*) FILTER (WHERE type IN ('authentication_failed','invalid_user'))::int failures,
+              count(*) FILTER (WHERE type = 'authentication_accepted')::int accepted
+         FROM events WHERE occurred_at > ${since} AND source_ip IS NOT NULL
+        GROUP BY 1 ORDER BY count(*) DESC LIMIT 500`),
   ]);
-  res.json({ hours, byType, topIps, topUsers, perHour });
+  // Private/loopback/unknown IPs have no location: left off the map.
+  const geo = ipCounts.flatMap((r) => {
+    const g = geoip.lookup(r.ip);
+    return g ? [{ ...r, ll: g.ll, country: g.country, city: g.city }] : [];
+  });
+  res.json({ hours, byType, topIps, topUsers, perHour, geo });
 });

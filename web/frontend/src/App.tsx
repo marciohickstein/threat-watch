@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { type Alert, AlertsTable } from './Alerts';
+import { type GeoPoint, IpMap } from './IpMap';
 
 type Machine = {
   id: string; name: string; hostname: string; client: string; status: 'online' | 'offline' | 'degraded' | 'pending';
@@ -11,7 +12,7 @@ type Ev = {
   id: string; eventId: string; type: string; occurredAt: string; sourceIp: string | null; sourcePort: number | null;
   username: string | null; method: string | null; reason: string | null; truncated: boolean; machineId: string; machineName: string;
 };
-type Dashboard = { byType: { type: string; n: number }[]; topIps: { ip: string; n: number }[]; topUsers: { username: string; n: number }[] };
+type Dashboard = { byType: { type: string; n: number }[]; topIps: { ip: string; n: number }[]; topUsers: { username: string; n: number }[]; geo: GeoPoint[] };
 type Filters = { machineId: string; type: string; ip: string };
 
 const TYPES: Record<string, string> = {
@@ -168,6 +169,11 @@ export function App() {
         <RankPanel title="IPs ofensivos · 24h" rows={dash?.topIps.map((r) => [r.ip, r.n]) ?? []}
           onPick={(ip) => setFilters({ ...filters, ip })} />
         <RankPanel title="Usuários visados · 24h" rows={dash?.topUsers.map((r) => [r.username, r.n]) ?? []} />
+      </section>
+
+      <section className="section">
+        <h2>Origem dos acessos · 24h</h2>
+        <IpMap points={dash?.geo ?? []} onPick={(ip) => setFilters((f) => ({ ...f, ip }))} />
       </section>
 
       <section className="section">
