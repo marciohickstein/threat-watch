@@ -3,7 +3,9 @@ name: web CI/CD
 on:
   push:
     branches: [main]
+    paths: ["web/**", ".zap/**", ".github/workflows/web.yml"]
   pull_request:
+    paths: ["web/**", ".zap/**", ".github/workflows/web.yml"]
 
 permissions:
   contents: read

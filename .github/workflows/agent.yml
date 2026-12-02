@@ -2,9 +2,11 @@ name: agent
 
 on:
   pull_request:
+    paths: ["agent/**", ".github/workflows/agent.yml"]
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["v*"]  # path filters are ignored for tag pushes, so releases always build
+    paths: ["agent/**", ".github/workflows/agent.yml"]
 
 permissions:
   contents: read

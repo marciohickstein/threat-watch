@@ -4,3 +4,10 @@
 10035	IGNORE	*
 10038	IGNORE	*
 10063	IGNORE	*
+# Informational/low, no action needed for a same-origin SPA:
+# 10049 cache heuristic; 10109 "is an SPA" notice; 90003 SRI only matters for cross-origin scripts (all ours are same-origin);
+# 90004 COEP only needed for cross-origin isolation (SharedArrayBuffer), which we don't use.
+10049	IGNORE	*
+10109	IGNORE	*
+90003	IGNORE	*
+90004	IGNORE	*
