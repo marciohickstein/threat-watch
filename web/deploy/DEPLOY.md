@@ -42,6 +42,15 @@ chmod 600 .env
 - Pick a free app port if 3200 is taken (`sudo ss -ltnp`): changing `web/.env` is not enough —
   it's baked in the image `ENV` and the compose publish; adjust `docker-compose.yml` + the nginx `proxy_pass`.
 
+Swap (required on a 1 GB droplet): the app keeps the GeoIP database (geoip-lite, IP map) in RAM, about +115 MB,
+and the in-image `npm ci` / vite build peak on top of that. Without swap the OOM killer picks a process.
+```bash
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-swap.conf && sudo sysctl --system   # swap only under pressure
+free -h   # Swap: 2.0Gi
+```
+
 nginx (same pattern as your other subdomains):
 ```bash
 # DNS: A record threatwatch.hickstein.com.br -> droplet IP
