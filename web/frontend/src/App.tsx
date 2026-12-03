@@ -173,7 +173,7 @@ export function App() {
 
       <section className="section">
         <h2>Origem dos acessos · 24h</h2>
-        <IpMap points={dash?.geo ?? []} onPick={(ip) => setFilters((f) => ({ ...f, ip }))} />
+        <IpMap points={dash?.geo ?? []} focus={filters.ip} onPick={(ip) => setFilters((f) => ({ ...f, ip }))} />
       </section>
 
       <section className="section">

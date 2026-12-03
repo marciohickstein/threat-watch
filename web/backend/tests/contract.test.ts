@@ -117,12 +117,12 @@ test('dashboard aggregates', async () => {
   assert.deepEqual(d.geo, [], '203.0.113.0/24 is documentation space: no location');
 });
 
-test('dashboard geo: public IPs get a location, private ones are left out', async () => {
+test('dashboard geo: public IPs get a location; private ones and [0, 0] are left out', async () => {
   // Direct insert: the agent credential is revoked by an earlier test.
   await sequelize.query(
     `INSERT INTO events (agent_id, event_id, type, occurred_at, source_ip, schema_version)
      SELECT (SELECT id FROM agents LIMIT 1), gen_random_uuid(), t, now(), ip::inet, 1
-       FROM (VALUES ('authentication_failed', '8.8.8.8'), ('authentication_accepted', '8.8.8.8'), ('authentication_failed', '10.0.0.5')) v(t, ip)`);
+       FROM (VALUES ('authentication_failed', '8.8.8.8'), ('authentication_accepted', '8.8.8.8'), ('authentication_failed', '10.0.0.5'), ('authentication_failed', '91.240.118.1')) v(t, ip)`);
   const { geo } = (await api().get('/api/dashboard?hours=2160').expect(200)).body;
   assert.equal(geo.length, 1);
   assert.equal(geo[0].ip, '8.8.8.8');
