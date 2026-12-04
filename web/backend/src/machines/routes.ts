@@ -53,6 +53,31 @@ adminApi.put('/machines/:id/notifications', async (req, res) => {
   res.json({ ok: true });
 });
 
+// Queues a test email: a resolved (so it never shows as active) alert the worker mails like any new one.
+// Only the worker has the SMTP settings; the result shows up as the machine's last send / last error.
+adminApi.post('/machines/:id/notifications/test', async (req, res) => {
+  if (!UUID.test(req.params.id)) return res.status(400).json({ error: 'id' });
+  const result = await sequelize.transaction(async (t) => {
+    const [m] = await sequelize.query<{ id: string; client_id: string; emails: string[]; security: boolean; operational: boolean }>(
+      `SELECT id, client_id, notify_emails emails, notify_security security, notify_operational operational
+         FROM machines WHERE id = $1 AND active`, { bind: [req.params.id], type: QueryTypes.SELECT, transaction: t });
+    if (!m) return 404;
+    if (!m.emails.length || !(m.security || m.operational)) return 409;
+    const [rule, category, severity] = m.security ? ['brute_force', 'security', 'high'] : ['agent_offline', 'operational', 'medium'];
+    await sequelize.query(
+      `INSERT INTO alerts (client_id, machine_id, rule_id, category, severity, fingerprint, status, resolved_at, first_seen, last_seen, count)
+       VALUES ($1, $2, $3, $4, $5, 'test:' || gen_random_uuid(), 'resolved', now(), now(), now(), 0)`,
+      { bind: [m.client_id, m.id, rule, category, severity], transaction: t });
+    await sequelize.query(
+      `INSERT INTO audit_logs (actor, action, target_type, target_id, details) VALUES ('local-admin', 'machine.notifications.test', 'machine', $1, $2)`,
+      { bind: [m.id, JSON.stringify({ emails: m.emails })], transaction: t });
+    return 202;
+  });
+  if (result === 404) return res.status(404).json({ error: 'not_found' });
+  if (result === 409) return res.status(409).json({ error: 'no_recipients' });
+  res.status(202).json({ ok: true });
+});
+
 // Cursor pagination on (occurred_at, id); filters combine with AND.
 adminApi.get('/events', async (req, res) => {
   const q = req.query as Record<string, string | undefined>;

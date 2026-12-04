@@ -4,7 +4,7 @@ import { select, sequelize } from '../db.js';
 
 type Pending = {
   id: string; category: 'security' | 'operational'; severity: string; ruleId: string; description: string;
-  sourceIp: string | null; username: string | null; firstSeen: Date; machineId: string; machine: string; hostname: string; client: string; emails: string[];
+  sourceIp: string | null; username: string | null; firstSeen: Date; machineId: string; machine: string; hostname: string; client: string; emails: string[]; isTest: boolean;
 };
 
 const LABEL = { security: 'Alerta de segurança', operational: 'Aviso operacional' };
@@ -18,6 +18,10 @@ export const mailer = () => (process.env.SMTP_URL
 export const MAIL_FROM = process.env.MAIL_FROM ?? 'ThreatWatch <threatwatch@localhost>';
 
 export function compose(a: Pending) {
+  if (a.isTest) return {
+    subject: `[ThreatWatch] E-mail de teste (${a.client}/${a.machine})`,
+    text: `Este é um e-mail de teste do ThreatWatch.\nAs notificações da máquina ${a.machine} (${a.client}) estão funcionando.`,
+  };
   // username/IP are attacker-controlled: plain text body only, and kept out of the subject.
   const subject = `[ThreatWatch] ${LABEL[a.category]}: ${a.description} (${a.client}/${a.machine})`;
   const lines = [
@@ -45,7 +49,8 @@ export async function sendNotifications(transport: Pick<Transporter, 'sendMail'>
          SELECT id FROM alerts WHERE notified_at IS NULL ORDER BY created_at LIMIT 50 FOR UPDATE SKIP LOCKED)
        RETURNING *)
      SELECT al.id, al.category, al.severity, al.rule_id "ruleId", r.description, host(al.source_ip) "sourceIp", al.username,
-            al.first_seen "firstSeen", m.id "machineId", m.name machine, m.hostname, c.name client, m.notify_emails emails
+            al.first_seen "firstSeen", m.id "machineId", m.name machine, m.hostname, c.name client, m.notify_emails emails,
+            al.fingerprint LIKE 'test:%' "isTest"
        FROM claimed al JOIN detection_rules r ON r.id = al.rule_id JOIN machines m ON m.id = al.machine_id
        JOIN clients c ON c.id = al.client_id
       WHERE cardinality(m.notify_emails) > 0
