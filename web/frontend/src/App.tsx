@@ -8,6 +8,7 @@ type Machine = {
   version: string | null; reportedHostname: string | null; lastSeen: string | null; lastEvent: string | null;
   health: { pendingEvents?: number; collectorStatus?: string; errors?: number } | null;
   notifyEmails: string[]; notifySecurity: boolean; notifyOperational: boolean;
+  notifyLastSentAt: string | null; notifyLastError: string | null; notifyLastErrorAt: string | null;
 };
 type Ev = {
   id: string; eventId: string; type: string; occurredAt: string; sourceIp: string | null; sourcePort: number | null;
@@ -292,6 +293,15 @@ function NotifyForm({ m, onSaved, onCancel }: { m: Machine; onSaved: () => void;
       <button type="submit">Salvar</button>
       <button type="button" onClick={onCancel}>Cancelar</button>
       {error && <p className="error" role="alert">{error}</p>}
+      <p className="muted notify-status">
+        Último envio: {m.notifyLastSentAt ? fmt(m.notifyLastSentAt) : 'nenhum ainda'}
+        {m.notifyLastError && m.notifyLastErrorAt && (
+          // Red only while the error is newer than the last success; older ones stay as history.
+          <span className={!m.notifyLastSentAt || m.notifyLastErrorAt > m.notifyLastSentAt ? 'error' : undefined}>
+            {' · '}Último erro ({fmt(m.notifyLastErrorAt)}): {m.notifyLastError}
+          </span>
+        )}
+      </p>
     </form>
   );
 }

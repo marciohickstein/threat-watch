@@ -175,9 +175,13 @@ test('email: a new alert is mailed once to its machine recipients; aggregation, 
   await send(burst('198.51.100.21', 100));
   await send(burst('198.51.100.23', 300));
   await assert.rejects(sendNotifications(transport), /smtp down/);
+  const status = async () => (await request(app).get('/api/machines').expect(200)).body[0];
+  assert.equal((await status()).notifyLastError, 'smtp down');
+  assert.equal((await status()).notifyLastSentAt, null);
   fail = false;
   assert.equal(await sendNotifications(transport), 2, 'failed and untried alerts are retried');
   assert.deepEqual(sent[0]!.to, ['ops@example.com', 'sec@example.com']);
+  assert.ok((await status()).notifyLastSentAt, 'successful send is recorded');
   assert.match(sent[0]!.subject, /Alerta de segurança: Força bruta.*acme\/web-01/);
   assert.match(sent[0]!.text, /IP de origem: 198\.51\.100\.21/);
 
