@@ -4,7 +4,7 @@ import { select, sequelize } from '../db.js';
 
 type Pending = {
   id: string; category: 'security' | 'operational'; severity: string; ruleId: string; description: string;
-  sourceIp: string | null; username: string | null; firstSeen: Date; machine: string; hostname: string; client: string; emails: string[];
+  sourceIp: string | null; username: string | null; firstSeen: Date; machineId: string; machine: string; hostname: string; client: string; emails: string[];
 };
 
 const LABEL = { security: 'Alerta de segurança', operational: 'Aviso operacional' };
@@ -45,7 +45,7 @@ export async function sendNotifications(transport: Pick<Transporter, 'sendMail'>
          SELECT id FROM alerts WHERE notified_at IS NULL ORDER BY created_at LIMIT 50 FOR UPDATE SKIP LOCKED)
        RETURNING *)
      SELECT al.id, al.category, al.severity, al.rule_id "ruleId", r.description, host(al.source_ip) "sourceIp", al.username,
-            al.first_seen "firstSeen", m.name machine, m.hostname, c.name client, m.notify_emails emails
+            al.first_seen "firstSeen", m.id "machineId", m.name machine, m.hostname, c.name client, m.notify_emails emails
        FROM claimed al JOIN detection_rules r ON r.id = al.rule_id JOIN machines m ON m.id = al.machine_id
        JOIN clients c ON c.id = al.client_id
       WHERE cardinality(m.notify_emails) > 0
@@ -55,8 +55,11 @@ export async function sendNotifications(transport: Pick<Transporter, 'sendMail'>
     try {
       const info = await transport.sendMail({ from, to: a.emails, ...compose(a) });
       // Recipients stay out of the logs; messageId finds the message (and its recipients) in the provider log (Resend → Emails).
+      await sequelize.query('UPDATE machines SET notify_last_sent_at = now() WHERE id = $1', { bind: [a.machineId] });
       console.log(JSON.stringify({ level: 'info', msg: 'email sent', alertId: a.id, rule: a.ruleId, machine: a.machine, recipients: a.emails.length, messageId: info?.messageId }));
     } catch (err) {
+      await sequelize.query('UPDATE machines SET notify_last_error = left($2, 500), notify_last_error_at = now() WHERE id = $1',
+        { bind: [a.machineId, (err as Error).message] });
       await sequelize.query('UPDATE alerts SET notified_at = NULL WHERE id = ANY($1::uuid[])', { bind: [rows.slice(i).map((r) => r.id)] });
       throw err;
     }

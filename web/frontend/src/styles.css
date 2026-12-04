@@ -201,6 +201,8 @@ button.link:hover { text-decoration: underline; }
 .toggle { display: inline-flex; align-items: center; gap: 7px; font-size: .78rem; color: var(--muted); cursor: pointer; }
 .toggle input { min-width: 0; accent-color: var(--signal); }
 .filters label.toggle { flex-direction: row; align-self: center; }
+.notify-status { flex-basis: 100%; margin: 0; font-size: .78rem; }
+.notify-status .error { display: block; margin: 6px 0 0; }
 
 :focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; border-radius: 3px; }
 

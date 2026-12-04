@@ -17,6 +17,7 @@ adminApi.get('/machines', async (_req, res) => {
             a.id "agentId", a.version, a.reported_hostname "reportedHostname", a.reported_os "reportedOs",
             a.last_seen "lastSeen", a.health, m.notify_emails "notifyEmails",
             m.notify_security "notifySecurity", m.notify_operational "notifyOperational",
+            m.notify_last_sent_at "notifyLastSentAt", m.notify_last_error "notifyLastError", m.notify_last_error_at "notifyLastErrorAt",
             (SELECT max(occurred_at) FROM events e WHERE e.agent_id = a.id) "lastEvent",
             CASE WHEN a.id IS NULL OR a.last_seen IS NULL THEN 'pending'
                  WHEN a.last_seen < now() - make_interval(secs => $1) THEN 'offline'
