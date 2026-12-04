@@ -53,7 +53,9 @@ export async function sendNotifications(transport: Pick<Transporter, 'sendMail'>
       ORDER BY al.created_at, al.id`);
   for (const [i, a] of rows.entries()) {
     try {
-      await transport.sendMail({ from, to: a.emails, ...compose(a) });
+      const info = await transport.sendMail({ from, to: a.emails, ...compose(a) });
+      // Recipients stay out of the logs; messageId finds the message (and its recipients) in the provider log (Resend → Emails).
+      console.log(JSON.stringify({ level: 'info', msg: 'email sent', alertId: a.id, rule: a.ruleId, machine: a.machine, recipients: a.emails.length, messageId: info?.messageId }));
     } catch (err) {
       await sequelize.query('UPDATE alerts SET notified_at = NULL WHERE id = ANY($1::uuid[])', { bind: [rows.slice(i).map((r) => r.id)] });
       throw err;
