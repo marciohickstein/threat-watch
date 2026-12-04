@@ -274,6 +274,12 @@ function NotifyForm({ m, onSaved, onCancel }: { m: Machine; onSaved: () => void;
   const [security, setSecurity] = useState(m.notifySecurity);
   const [operational, setOperational] = useState(m.notifyOperational);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const sendTest = async () => {
+    const r = await fetch(`/api/machines/${m.id}/notifications/test`, { method: 'POST' });
+    setInfo(r.ok ? 'Teste enviado para a fila; o resultado aparece abaixo em alguns segundos.' : null);
+    setError(r.ok ? null : r.status === 409 ? 'Salve ao menos um destinatário e uma categoria antes de testar.' : `Não foi possível enviar o teste (HTTP ${r.status})`);
+  };
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     const r = await fetch(`/api/machines/${m.id}/notifications`, {
@@ -292,6 +298,9 @@ function NotifyForm({ m, onSaved, onCancel }: { m: Machine; onSaved: () => void;
       <label className="toggle"><input type="checkbox" checked={operational} onChange={(e) => setOperational(e.target.checked)} /> Avisos operacionais</label>
       <button type="submit">Salvar</button>
       <button type="button" onClick={onCancel}>Cancelar</button>
+      <button type="button" onClick={sendTest} disabled={!m.notifyEmails.length}
+        title={m.notifyEmails.length ? 'Envia um e-mail de teste aos destinatários salvos' : 'Salve um destinatário primeiro'}>Enviar teste</button>
+      {info && <p className="muted notify-status" role="status">{info}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <p className="muted notify-status">
         Último envio: {m.notifyLastSentAt ? fmt(m.notifyLastSentAt) : 'nenhum ainda'}

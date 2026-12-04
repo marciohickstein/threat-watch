@@ -188,8 +188,19 @@ test('email: a new alert is mailed once to its machine recipients; aggregation, 
   await send([ev('authentication_failed', '198.51.100.21', 'root', 115)]); // aggregates into the same alert
   assert.equal(await sendNotifications(transport), 0);
 
+  const test = () => request(app).post(`/api/machines/${m!.id}/notifications/test`);
+  const active = (await alerts('status=active')).length;
+  await test().expect(202);
+  assert.equal(await sendNotifications(transport), 1, 'test email is sent');
+  assert.match(sent[2]!.subject, /E-mail de teste \(acme\/web-01\)/);
+  assert.equal((await alerts('status=active')).length, active, 'test alert never shows as active');
+  sent.pop();
+
   await put({ emails: ['sec@example.com'], security: false, operational: true }).expect(200);
   await send(burst('198.51.100.22', 200));
   assert.equal(await sendNotifications(transport), 0, 'security emails disabled for this machine');
   assert.equal(sent.length, 2);
+
+  await put({ emails: [], security: true, operational: true }).expect(200);
+  await test().expect(409);
 });
