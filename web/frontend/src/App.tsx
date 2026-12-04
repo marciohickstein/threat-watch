@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { type Alert, AlertsTable } from './Alerts';
 import { type GeoPoint, IpMap } from './IpMap';
@@ -7,6 +7,7 @@ type Machine = {
   id: string; name: string; hostname: string; client: string; status: 'online' | 'offline' | 'degraded' | 'pending';
   version: string | null; reportedHostname: string | null; lastSeen: string | null; lastEvent: string | null;
   health: { pendingEvents?: number; collectorStatus?: string; errors?: number } | null;
+  notifyEmails: string[]; notifySecurity: boolean; notifyOperational: boolean;
 };
 type Ev = {
   id: string; eventId: string; type: string; occurredAt: string; sourceIp: string | null; sourcePort: number | null;
@@ -44,6 +45,7 @@ export function App() {
   const [connected, setConnected] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
 
@@ -142,10 +144,11 @@ export function App() {
         <h2>Frota</h2>
         <div className="sheet">
           <table>
-            <thead><tr><th>Cliente</th><th>Máquina</th><th>Status</th><th>Versão</th><th>Fila</th><th>Último heartbeat</th><th>Último evento</th></tr></thead>
+            <thead><tr><th>Cliente</th><th>Máquina</th><th>Status</th><th>Versão</th><th>Fila</th><th>Último heartbeat</th><th>Último evento</th><th>E-mail</th></tr></thead>
             <tbody>
               {machines.map((m) => (
-                <tr key={m.id}>
+                <Fragment key={m.id}>
+                <tr>
                   <td>{m.client}</td>
                   <td>
                     <span className="mono">{m.name}</span>{m.name !== m.hostname && <span className="muted mono"> {m.hostname}</span>}
@@ -157,9 +160,20 @@ export function App() {
                   <td className="num">{m.health?.pendingEvents ?? '—'}</td>
                   <td className="mono">{fmt(m.lastSeen)}</td>
                   <td className="mono">{fmt(m.lastEvent)}</td>
+                  <td>
+                    <button className="link" aria-expanded={editing === m.id} onClick={() => setEditing(editing === m.id ? null : m.id)}>
+                      {m.notifyEmails.length ? `${m.notifyEmails.length} destinatário(s)` : 'configurar'}
+                    </button>
+                  </td>
                 </tr>
+                {editing === m.id && (
+                  <tr className="detail"><td colSpan={8}>
+                    <NotifyForm m={m} onSaved={() => { setEditing(null); loadSummary(); }} onCancel={() => setEditing(null)} />
+                  </td></tr>
+                )}
+                </Fragment>
               ))}
-              {!machines.length && <tr className="empty"><td colSpan={7}>Nenhuma máquina ainda. Registre uma com <code>npm run enroll</code> no backend.</td></tr>}
+              {!machines.length && <tr className="empty"><td colSpan={8}>Nenhuma máquina ainda. Registre uma com <code>npm run enroll</code> no backend.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -250,6 +264,35 @@ function StatusBand({ active, threat, machines, degraded, offline }: {
       <div className="band-main"><span className="band-verdict">Sem ameaças ativas</span></div>
       <span className="band-sub">{parts.join(', ')}</span>
     </div>
+  );
+}
+
+// Email recipients for one machine's alerts, per category.
+function NotifyForm({ m, onSaved, onCancel }: { m: Machine; onSaved: () => void; onCancel: () => void }) {
+  const [emails, setEmails] = useState(m.notifyEmails.join(', '));
+  const [security, setSecurity] = useState(m.notifySecurity);
+  const [operational, setOperational] = useState(m.notifyOperational);
+  const [error, setError] = useState<string | null>(null);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const r = await fetch(`/api/machines/${m.id}/notifications`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ emails: emails.split(/[\s,;]+/).filter(Boolean), security, operational }),
+    });
+    if (r.ok) onSaved();
+    else setError(r.status === 400 ? 'Verifique os endereços de e-mail (máx. 20).' : `Não foi possível salvar (HTTP ${r.status})`);
+  };
+  return (
+    <form className="filters" onSubmit={save}>
+      <label>Destinatários (separados por vírgula)
+        <input type="text" size={50} value={emails} placeholder="ops@exemplo.com, seg@exemplo.com" onChange={(e) => setEmails(e.target.value)} />
+      </label>
+      <label className="toggle"><input type="checkbox" checked={security} onChange={(e) => setSecurity(e.target.checked)} /> Alertas de segurança</label>
+      <label className="toggle"><input type="checkbox" checked={operational} onChange={(e) => setOperational(e.target.checked)} /> Avisos operacionais</label>
+      <button type="submit">Salvar</button>
+      <button type="button" onClick={onCancel}>Cancelar</button>
+      {error && <p className="error" role="alert">{error}</p>}
+    </form>
   );
 }
 

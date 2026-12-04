@@ -1,6 +1,7 @@
 // Detection worker (spec §7): drains the outbox and checks agent health. Run it as its own process: npm run worker
 import { migrator, sequelize } from '../db.js';
 import { checkAgents, processOutbox } from './engine.js';
+import { mailer, sendNotifications } from '../notifications/email.js';
 
 const log = (level: string, msg: string, extra: object = {}) => console.log(JSON.stringify({ level, msg, ...extra }));
 
@@ -17,9 +18,11 @@ process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-log('info', 'detection worker started');
+const transport = mailer();
+log('info', 'detection worker started', { email: transport ? 'on' : 'off (SMTP_URL unset)' });
 let lastAgentCheck = 0;
 let failuresInRow = 0;
+let notifyAfter = 0;
 while (!stopping) {
   try {
     let n: number;
@@ -27,6 +30,15 @@ while (!stopping) {
     if (Date.now() - lastAgentCheck > 30_000) {
       await checkAgents();
       lastAgentCheck = Date.now();
+    }
+    // Own try: an SMTP outage must never stall detection. Backs off a minute before retrying.
+    if (transport && Date.now() >= notifyAfter) {
+      try {
+        await sendNotifications(transport);
+      } catch (err) {
+        log('error', 'email notification failed', { error: (err as Error).message });
+        notifyAfter = Date.now() + 60_000;
+      }
     }
     failuresInRow = 0;
     await sleep(1000);

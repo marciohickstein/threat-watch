@@ -43,6 +43,17 @@ One unresolved alert per rule/machine/IP(/user) aggregates new evidence. `invali
 of the same attempt (same IP:port) count once. Alerts: `GET /api/alerts`, `GET /api/alerts/:id`,
 `PATCH /api/alerts/:id {status: acknowledged|resolved, comment}` — every change goes to `audit_logs`.
 
+## Email notifications
+
+The worker emails each **new** alert (not its later aggregations, acks or resolution) to the recipients of its machine.
+Configure per machine in the dashboard (Frota → E-mail) or `PUT /api/machines/:id/notifications
+{emails: [...], security: bool, operational: bool}`. Set on the worker (in `web/.env` for compose):
+
+- `SMTP_URL`: nodemailer connection URL, e.g. `smtps://user:pass@smtp.example.com:465`. Unset = email off.
+- `MAIL_FROM`: sender, default `ThreatWatch <threatwatch@localhost>`.
+
+A failed send is retried after 1 min; alerts raised while a machine had no recipients are never mailed later.
+
 ## Test
 
 ```bash

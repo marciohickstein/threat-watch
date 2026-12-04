@@ -6,6 +6,7 @@ import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { hashSecret, migrator, select, sequelize } from '../src/db.js';
 import { checkAgents, processOutbox } from '../src/detection/engine.js';
+import { sendNotifications } from '../src/notifications/email.js';
 
 const app = createApp();
 const credential = 'cred-' + randomUUID();
@@ -153,4 +154,38 @@ test('operational: offline and degraded agents raise warnings that resolve autom
   await request(app).post('/api/v1/agents/heartbeat').set('Authorization', `Bearer ${credential}`).send({ collectorStatus: 'healthy' }).expect(200);
   await checkAgents();
   assert.equal((await alerts('category=operational')).length, 0);
+});
+
+test('email: a new alert is mailed once to its machine recipients; aggregation, disabled category and no recipients send nothing', async () => {
+  const sent: { to: string[]; subject: string; text: string }[] = [];
+  let fail = false;
+  const transport = { sendMail: async (m: (typeof sent)[0]) => { if (fail) throw new Error('smtp down'); sent.push(m); return {}; } } as never;
+  const burst = (ip: string, from: number) => Array.from({ length: 10 }, (_, i) => ev('authentication_failed', ip, 'root', from + i));
+  const [m] = await select<{ id: string }>('SELECT id FROM machines');
+  const put = (body: object) => request(app).put(`/api/machines/${m!.id}/notifications`).send(body);
+
+  await send(burst('198.51.100.20', 0));
+  assert.equal(await sendNotifications(transport), 0, 'no recipients yet: claimed, never mailed later');
+
+  await put({ emails: ['not-an-email'], security: true, operational: true }).expect(400);
+  await put({ emails: ['Ops@Example.com', 'ops@example.com', 'sec@example.com'], security: true, operational: true }).expect(200);
+  assert.equal(await sendNotifications(transport), 0, 'settings are not retroactive');
+
+  fail = true;
+  await send(burst('198.51.100.21', 100));
+  await send(burst('198.51.100.23', 300));
+  await assert.rejects(sendNotifications(transport), /smtp down/);
+  fail = false;
+  assert.equal(await sendNotifications(transport), 2, 'failed and untried alerts are retried');
+  assert.deepEqual(sent[0]!.to, ['ops@example.com', 'sec@example.com']);
+  assert.match(sent[0]!.subject, /Alerta de segurança: Força bruta.*acme\/web-01/);
+  assert.match(sent[0]!.text, /IP de origem: 198\.51\.100\.21/);
+
+  await send([ev('authentication_failed', '198.51.100.21', 'root', 115)]); // aggregates into the same alert
+  assert.equal(await sendNotifications(transport), 0);
+
+  await put({ emails: ['sec@example.com'], security: false, operational: true }).expect(200);
+  await send(burst('198.51.100.22', 200));
+  assert.equal(await sendNotifications(transport), 0, 'security emails disabled for this machine');
+  assert.equal(sent.length, 2);
 });
