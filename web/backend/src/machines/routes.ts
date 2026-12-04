@@ -2,7 +2,8 @@ import { Router } from 'express';
 // shortcut: geoip-lite keeps its bundled GeoLite DB in RAM (~115 MB RSS) and ages with the package; switch to a
 // refreshed MaxMind mmdb (`npm run updatedb` with a license key) if accuracy or memory starts to matter.
 import geoip from 'geoip-lite';
-import { select } from '../db.js';
+import { QueryTypes } from 'sequelize';
+import { select, sequelize } from '../db.js';
 import { EVENT_TYPES } from '../events/validate.js';
 
 // shortcut: no login/RBAC yet (spec stage 1) — the server binds to 127.0.0.1 by default; never expose it as is.
@@ -14,7 +15,8 @@ adminApi.get('/machines', async (_req, res) => {
   const rows = await select<Record<string, unknown>>(
     `SELECT m.id, m.name, m.hostname, m.environment, c.name "client",
             a.id "agentId", a.version, a.reported_hostname "reportedHostname", a.reported_os "reportedOs",
-            a.last_seen "lastSeen", a.health,
+            a.last_seen "lastSeen", a.health, m.notify_emails "notifyEmails",
+            m.notify_security "notifySecurity", m.notify_operational "notifyOperational",
             (SELECT max(occurred_at) FROM events e WHERE e.agent_id = a.id) "lastEvent",
             CASE WHEN a.id IS NULL OR a.last_seen IS NULL THEN 'pending'
                  WHEN a.last_seen < now() - make_interval(secs => $1) THEN 'offline'
@@ -24,6 +26,30 @@ adminApi.get('/machines', async (_req, res) => {
        LEFT JOIN agents a ON a.machine_id = m.id AND a.revoked_at IS NULL
       WHERE m.active ORDER BY c.name, m.name`, [OFFLINE_AFTER_SEC]);
   res.json(rows);
+});
+
+// Email recipients for this machine's alerts, per category (security / operational).
+const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
+adminApi.put('/machines/:id/notifications', async (req, res) => {
+  const { emails, security, operational } = req.body ?? {};
+  if (!UUID.test(req.params.id)) return res.status(400).json({ error: 'id' });
+  if (!Array.isArray(emails) || emails.length > 20 ||
+      !emails.every((e) => typeof e === 'string' && e.length <= 254 && EMAIL.test(e)))
+    return res.status(400).json({ error: 'emails' });
+  if (typeof security !== 'boolean' || typeof operational !== 'boolean') return res.status(400).json({ error: 'invalid_body' });
+  const unique = [...new Set(emails.map((e: string) => e.toLowerCase()))];
+  const updated = await sequelize.transaction(async (t) => {
+    const rows = await sequelize.query(
+      `UPDATE machines SET notify_emails = $2, notify_security = $3, notify_operational = $4 WHERE id = $1 AND active RETURNING id`,
+      { bind: [req.params.id, unique, security, operational], type: QueryTypes.SELECT, transaction: t });
+    if (rows.length)
+      await sequelize.query(
+        `INSERT INTO audit_logs (actor, action, target_type, target_id, details) VALUES ('local-admin', 'machine.notifications', 'machine', $1, $2)`,
+        { bind: [req.params.id, JSON.stringify({ emails: unique, security, operational })], transaction: t });
+    return rows.length;
+  });
+  if (!updated) return res.status(404).json({ error: 'not_found' });
+  res.json({ ok: true });
 });
 
 // Cursor pagination on (occurred_at, id); filters combine with AND.

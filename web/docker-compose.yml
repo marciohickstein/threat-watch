@@ -35,6 +35,9 @@ services:
     command: ["node", "--import", "tsx", "src/detection/worker.ts"]
     environment:
       DATABASE_URL: postgres://threatwatch:${POSTGRES_PASSWORD:-threatwatch}@postgres:5432/threatwatch
+      # Email alerts (optional): nodemailer URL, e.g. smtps://user:pass@smtp.example.com:465. Unset = no email.
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-ThreatWatch <threatwatch@localhost>}
     depends_on:
       app:
         condition: service_healthy # /health answers only after migrations have run
