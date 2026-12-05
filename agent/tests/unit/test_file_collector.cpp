@@ -141,3 +141,15 @@ TEST(FileCollector, RawModeReturnsEveryLine) {
     ASSERT_EQ(e.size(), 2u);
     EXPECT_EQ(e[1].message, "not syslog either");
 }
+
+TEST(FileCollector, RawModeKeepsTailOfLongLines) {
+    TmpLog log;
+    FileCollector c(log.path, true);
+    c.start(std::nullopt, false);
+    std::string pad(40000, 'a');  // longer than the cap, split across reads
+    std::ofstream(log.path, std::ios::app) << "head " << pad << " 404 end\n";
+    auto e = c.poll(10, 100);
+    ASSERT_EQ(e.size(), 1u);
+    EXPECT_EQ(e[0].message.rfind("head ", 0), 0u);
+    EXPECT_EQ(e[0].message.substr(e[0].message.size() - 8), " 404 end");
+}

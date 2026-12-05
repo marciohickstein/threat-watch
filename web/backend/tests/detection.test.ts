@@ -5,7 +5,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { hashSecret, migrator, select, sequelize } from '../src/db.js';
-import { checkAgents, processOutbox } from '../src/detection/engine.js';
+import { checkAgents, isExploitPath, processOutbox } from '../src/detection/engine.js';
 import { sendNotifications } from '../src/notifications/email.js';
 
 const app = createApp();
@@ -234,4 +234,12 @@ test('http: scanner, exploit path, auth brute force and flood rules', async () =
 
   // HTTP events never feed the SSH rules.
   assert.equal((await byRule('brute_force')).length, 0);
+});
+
+test('http: exploit paths are matched after decoding and normalization', () => {
+  for (const p of ['/.env', '/%2E%65nv', '/%252e%252e/etc/passwd', '/static/..\\..\\win.ini', '//.GIT//config', '/WP-LOGIN.PHP',
+    '/index.php?s=/Index/\\think\\app/invokefunction', '/%zz/.env'])
+    assert.ok(isExploitPath(p), p);
+  for (const p of ['/', '/environment', '/blog/git-tips', '/a%2Fb', '/%E2%9C%93'])
+    assert.ok(!isExploitPath(p), p);
 });

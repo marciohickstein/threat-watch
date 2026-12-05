@@ -7,10 +7,17 @@ type Ev = {
   machine_id: string; client_id: string; http_status: number | null; path: string | null;
 };
 
-// Paths only scanners and exploit kits ask for. Matched on the lowercased, %2e/%2f-decoded request target.
+// Paths only scanners and exploit kits ask for, matched on the target normalized the way a server would read it.
 const EXPLOIT_PATH = /\/\.env\b|\/\.git\/|wp-login\.php|xmlrpc\.php|phpmyadmin|\/cgi-bin\/|\.\.\/|\/vendor\/phpunit\/|invokefunction|xdebug_session_start/;
-export const isExploitPath = (path: string) =>
-  EXPLOIT_PATH.test(path.toLowerCase().replaceAll('%2e', '.').replaceAll('%2f', '/'));
+export function isExploitPath(path: string) {
+  // Percent-decode until stable (catches %252e double encoding); byte-wise, so bad escapes or UTF-8 never throw.
+  for (let i = 0; i < 5; i++) {
+    const d = path.replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+    if (d === path) break;
+    path = d;
+  }
+  return EXPLOIT_PATH.test(path.replaceAll('\\', '/').replace(/\/{2,}/g, '/').toLowerCase());
+}
 
 const q = <T extends object>(t: Transaction, sql: string, bind: unknown[] = []) =>
   sequelize.query<T>(sql, { bind, type: QueryTypes.SELECT, transaction: t });

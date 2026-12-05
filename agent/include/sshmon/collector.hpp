@@ -69,6 +69,8 @@ private:
     off_t offset_ = 0;       // end of the last complete line consumed
     off_t lineBytes_ = 0;    // bytes of the current unterminated line already read (may exceed pending_)
     std::string pending_;    // first bytes of that line, capped
+    std::string tail_;       // raw mode: last bytes of that line past the cap
+    static constexpr std::size_t kRawTailBytes = 4096;
 };
 
 // "journal"/"auto" -> journald; "file" -> first existing entry of logFiles.
