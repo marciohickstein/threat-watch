@@ -1,0 +1,9 @@
+[Unit]
+Description=Install the latest SSH Security Monitor Agent release
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Root: installs packages with apt. See /usr/lib/ssh-monitor/update.sh.
+ExecStart=/usr/lib/ssh-monitor/update.sh

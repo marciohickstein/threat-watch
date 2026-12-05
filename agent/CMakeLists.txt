@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ssh-monitor-agent VERSION 0.2.0 LANGUAGES CXX)
+project(ssh-monitor-agent VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -65,7 +65,9 @@ endif()
 # --- install / package (paths are absolute on purpose: this is a system daemon) ---
 include(GNUInstallDirs)
 install(TARGETS ssh-monitor-agent RUNTIME DESTINATION bin)
-install(FILES packaging/systemd/ssh-monitor-agent.service DESTINATION lib/systemd/system)
+install(FILES packaging/systemd/ssh-monitor-agent.service packaging/systemd/ssh-monitor-agent-update.service
+              packaging/systemd/ssh-monitor-agent-update.timer DESTINATION lib/systemd/system)
+install(PROGRAMS packaging/update.sh DESTINATION /usr/lib/ssh-monitor)
 install(FILES config/agent.json.example DESTINATION /etc/ssh-monitor RENAME agent.json)
 
 set(CPACK_GENERATOR DEB)

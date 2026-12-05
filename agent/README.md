@@ -17,7 +17,8 @@ cd build && cpack                                    # gera ssh-monitor-agent_<v
 ## Instalação no cliente
 
 ```sh
-sudo apt install ./ssh-monitor-agent_0.1.0_amd64.deb   # cria usuário ssh-monitor; NÃO inicia o serviço
+curl -fLO https://github.com/marciohickstein/threat-watch/releases/latest/download/ssh-monitor-agent_amd64.deb
+sudo apt install ./ssh-monitor-agent_amd64.deb   # cria usuário ssh-monitor; NÃO inicia o serviço
 sudo ssh-monitor-agent register --url https://monitor.exemplo.com   # token lido do stdin, sem eco
 sudo systemctl enable --now ssh-monitor-agent
 sudo ssh-monitor-agent status
@@ -47,6 +48,21 @@ setfacl -d -m u:ssh-monitor:r /var/log/nginx` (o `-d` só vale para arquivos nov
 **Não inclua o log do vhost do próprio threat-watch** (`threatwatch.access.log`): cada envio do agente geraria uma
 linha nova, que viraria evento, num ciclo sem fim. Atenção ao volume: num site movimentado a fila local (`maxQueueBytes`)
 enche mais rápido e, quando enche, a coleta SSH também pausa.
+
+## Atualização automática
+
+O pacote instala o `ssh-monitor-agent-update.timer` (diário, com atraso aleatório de até 2 h). Ele roda
+`/usr/lib/ssh-monitor/update.sh`, que compara o `VERSION` da última GitHub Release com a versão instalada e, se a
+da release for maior, baixa e instala o `.deb` (`apt-get install`, mantendo o `agent.json` local). O `postinst`
+reinicia o agente; fila, checkpoint e credencial são preservados. Nunca faz downgrade.
+
+- Forçar agora: `sudo systemctl start ssh-monitor-agent-update && journalctl -u ssh-monitor-agent-update -n 20`
+- Desligar numa máquina: `sudo systemctl disable --now ssh-monitor-agent-update.timer`
+- Publicar uma versão: subir `VERSION` em `CMakeLists.txt`, fazer merge na `main`, depois
+  `git tag v<versão> && git push origin v<versão>`. A CI confere que a tag bate com o pacote e cria a Release.
+- Máquinas em versões anteriores à 0.3.0 não têm o timer: instale a 0.3.0 uma vez à mão.
+
+Sem assinatura GPG: a confiança vem do HTTPS do GitHub e de só o dono do repositório poder publicar releases.
 
 Remoção: `apt remove` para o serviço e mantém fila/identidade; `apt purge` apaga `/var/lib/ssh-monitor` e
 `/etc/ssh-monitor`. Revogue a credencial na API antes do purge.
@@ -92,6 +108,6 @@ Remoção: `apt remove` para o serviço e mantém fila/identidade; `apt purge` a
 ## Fora do MVP / pendente
 
 Ainda falta:
-- Assinatura do pacote e repositório APT, RPM, ARM64, rotação automática de credencial e SBOM.
+- Assinatura do pacote (GPG), RPM, ARM64, rotação automática de credencial e SBOM.
 - Homologação na matriz de distribuições (AC01, AC06, AC07): não declarar compatibilidade antes dela.
 - Decisões pendentes da especificação: domínio da API, política de retenção/LGPD e limites finais de recursos.
