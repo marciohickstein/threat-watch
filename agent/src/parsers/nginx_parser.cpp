@@ -33,7 +33,8 @@ std::optional<int64_t> parseTime(std::string_view t) {
     tm.tm_hour = H;
     tm.tm_min = M;
     tm.tm_sec = S;
-    int64_t secs = ::timegm(&tm) - (t[21] == '-' ? -1 : 1) * (zh * 3600 + zm * 60);
+    int64_t offset = int64_t(zh) * 3600 + int64_t(zm) * 60;
+    int64_t secs = int64_t(::timegm(&tm)) - (t[21] == '-' ? -offset : offset);
     return secs * 1000000;
 }
 }  // namespace
