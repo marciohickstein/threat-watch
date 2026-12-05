@@ -131,3 +131,13 @@ TEST(FileCollector, OversizedLineIsCappedAndOffsetStaysExact) {
     c2.start(e.back().position, false);
     EXPECT_EQ(drain(c2), 0u);
 }
+
+TEST(FileCollector, RawModeReturnsEveryLine) {
+    TmpLog log;
+    FileCollector c(log.path, true);
+    c.start(std::nullopt, false);
+    std::ofstream(log.path, std::ios::app) << "1.2.3.4 - - [x] \"GET / HTTP/1.1\" 200 0\nnot syslog either\n";
+    auto e = c.poll(10, 100);
+    ASSERT_EQ(e.size(), 2u);
+    EXPECT_EQ(e[1].message, "not syslog either");
+}

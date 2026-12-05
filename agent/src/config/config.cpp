@@ -33,6 +33,7 @@ Config loadConfig(const std::string& path) {
         get(j, "caFile", c.caFile);
         get(j, "source", c.source);
         get(j, "logFiles", c.logFiles);
+        get(j, "nginxAccessLogs", c.nginxAccessLogs);
         get(j, "backfill", c.backfill);
         get(j, "dbPath", c.dbPath);
         get(j, "credentialPath", c.credentialPath);
@@ -54,6 +55,8 @@ std::vector<std::string> validateConfig(const Config& c) {
     if (c.source != "auto" && c.source != "journal" && c.source != "file")
         err.push_back("source must be auto, journal or file");
     if (c.source == "file" && c.logFiles.empty()) err.push_back("logFiles is empty");
+    for (const auto& f : c.nginxAccessLogs)
+        if (f.empty() || f[0] != '/') err.push_back("nginxAccessLogs entries must be absolute paths");
     if (c.dbPath.empty()) err.push_back("dbPath is empty");
     if (c.credentialPath.empty()) err.push_back("credentialPath is empty");
     if (c.batchSize < 1 || c.batchSize > 100) err.push_back("batchSize must be 1..100 (API limit)");

@@ -82,7 +82,7 @@ adminApi.post('/machines/:id/notifications/test', async (req, res) => {
 adminApi.get('/events', async (req, res) => {
   const q = req.query as Record<string, string | undefined>;
   const limit = Math.min(Math.max(Number(q.limit) || 50, 1), 200);
-  const where: string[] = [];
+  const where: string[] = ["e.service = 'ssh'"]; // HTTP requests are seen through their alerts
   const bind: unknown[] = [];
   const add = (sql: string, v: unknown) => { bind.push(v); where.push(sql.replace('?', `$${bind.length}`)); };
   if (q.machineId) { if (!UUID.test(q.machineId)) return res.status(400).json({ error: 'machineId' }); add('m.id = ?', q.machineId); }
@@ -101,7 +101,7 @@ adminApi.get('/events', async (req, res) => {
             host(e.source_ip) "sourceIp", e.source_port "sourcePort", e.username, e.method, e.reason, e.truncated,
             m.id "machineId", m.name "machineName"
        FROM events e JOIN agents a ON a.id = e.agent_id JOIN machines m ON m.id = a.machine_id
-      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+      WHERE ${where.join(' AND ')}
       ORDER BY e.occurred_at DESC, e.id DESC LIMIT $${bind.length}`, bind);
   const page = rows.slice(0, limit);
   const last = page.at(-1);
@@ -112,7 +112,7 @@ adminApi.get('/dashboard', async (req, res) => {
   const hours = Math.min(Math.max(Number(req.query.hours) || 24, 1), 24 * 90);
   const since = `now() - make_interval(hours => ${hours})`; // hours is a clamped integer, safe to inline
   const [byType, topIps, topUsers, perHour, ipCounts] = await Promise.all([
-    select(`SELECT type, count(*)::int n FROM events WHERE occurred_at > ${since} GROUP BY type`),
+    select(`SELECT type, count(*)::int n FROM events WHERE occurred_at > ${since} AND service = 'ssh' GROUP BY type`),
     select(`SELECT host(source_ip) ip, count(*)::int n FROM events
              WHERE occurred_at > ${since} AND type IN ('authentication_failed','invalid_user') AND source_ip IS NOT NULL
              GROUP BY 1 ORDER BY n DESC LIMIT 5`),
@@ -121,12 +121,12 @@ adminApi.get('/dashboard', async (req, res) => {
              GROUP BY 1 ORDER BY n DESC LIMIT 5`),
     select(`SELECT date_trunc('hour', occurred_at) AS hour, count(*) FILTER (WHERE type IN ('authentication_failed','invalid_user'))::int failures,
                    count(*) FILTER (WHERE type = 'authentication_accepted')::int accepted
-              FROM events WHERE occurred_at > ${since} GROUP BY 1 ORDER BY 1`),
+              FROM events WHERE occurred_at > ${since} AND service = 'ssh' GROUP BY 1 ORDER BY 1`),
     // Map points: every source IP in the window, failures and accepted logins counted apart.
     select<{ ip: string; failures: number; accepted: number }>(
       `SELECT host(source_ip) ip, count(*) FILTER (WHERE type IN ('authentication_failed','invalid_user'))::int failures,
               count(*) FILTER (WHERE type = 'authentication_accepted')::int accepted
-         FROM events WHERE occurred_at > ${since} AND source_ip IS NOT NULL
+         FROM events WHERE occurred_at > ${since} AND service = 'ssh' AND source_ip IS NOT NULL
         GROUP BY 1 ORDER BY count(*) DESC LIMIT 500`),
   ]);
   // Private/loopback/unknown IPs have no location: left off the map. geoip-lite reports [0, 0] when it knows

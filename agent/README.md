@@ -39,6 +39,15 @@ e persistente na rotação: `setfacl -m u:ssh-monitor:r /var/log/auth.log` e, em
 `postrotate ... setfacl -m u:ssh-monitor:r /var/log/auth.log`. O grupo `systemd-journal` (fonte journal)
 dá leitura ampla ao journal: avalie esse risco.
 
+**Nginx (80/443)**: liste os access logs em `"nginxAccessLogs": ["/var/log/nginx/access.log"]` (formato padrão
+`combined`; outros formatos são ignorados). Cada requisição vira um evento `service: "http"`, `eventType: "http_request"`
+com `httpStatus` e `path` (com query string, até 2048 bytes). Leitura, herdada pelos arquivos que o logrotate recria:
+`setfacl -m u:ssh-monitor:rx /var/log/nginx && setfacl -m u:ssh-monitor:r /var/log/nginx/*.log &&
+setfacl -d -m u:ssh-monitor:r /var/log/nginx` (o `-d` só vale para arquivos novos; o `*.log` cobre os atuais).
+**Não inclua o log do vhost do próprio threat-watch** (`threatwatch.access.log`): cada envio do agente geraria uma
+linha nova, que viraria evento, num ciclo sem fim. Atenção ao volume: num site movimentado a fila local (`maxQueueBytes`)
+enche mais rápido e, quando enche, a coleta SSH também pausa.
+
 Remoção: `apt remove` para o serviço e mantém fila/identidade; `apt purge` apaga `/var/lib/ssh-monitor` e
 `/etc/ssh-monitor`. Revogue a credencial na API antes do purge.
 

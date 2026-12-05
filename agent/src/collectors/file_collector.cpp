@@ -119,6 +119,10 @@ std::vector<RawEntry> FileCollector::poll(int timeoutMs, std::size_t maxEntries)
                 start = i + 1;
                 // Keep one extra byte past the limit so the parser flags truncation.
                 if (line.size() > kMaxMessageBytes + 256) line.resize(kMaxMessageBytes + 256);
+                if (raw_) {
+                    out.push_back({std::move(line), nowUs(), position()});
+                    continue;
+                }
                 auto l = parseSyslogLine(line, nowUs());
                 if (l && (l->ident == "sshd" || l->ident == "sshd-session"))
                     out.push_back({std::move(l->message), l->timestampUs, position()});

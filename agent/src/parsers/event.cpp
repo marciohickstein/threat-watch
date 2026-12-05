@@ -54,4 +54,14 @@ std::string toPayload(const SshEvent& ev, const std::string& eventId) {
     return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
+std::string toPayload(const HttpEvent& ev, const std::string& eventId) {
+    nlohmann::json j = {{"schemaVersion", 1},       {"eventId", eventId},          {"service", "http"},
+                        {"eventType", "http_request"}, {"timestamp", isoUtc(ev.timestampUs)}, {"sourceIp", ev.sourceIp},
+                        {"httpStatus", ev.status},  {"path", ev.path}};
+    if (!ev.method.empty()) j["method"] = ev.method;
+    if (ev.truncated) j["truncated"] = true;
+    // Paths come from attackers and may be invalid UTF-8: replace instead of throwing.
+    return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
 }  // namespace sshmon
