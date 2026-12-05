@@ -42,7 +42,7 @@ alertsApi.get('/alerts/:id', async (req, res) => {
   if (!alert) return res.status(404).json({ error: 'not_found' });
   const [evidence, history, [stats]] = await Promise.all([
     select(`SELECT e.id, e.type, e.occurred_at "occurredAt", host(e.source_ip) "sourceIp", e.source_port "sourcePort",
-                   e.username, e.method
+                   e.username, e.method, e.http_status "httpStatus", e.path
               FROM alert_events ae JOIN events e ON e.id = ae.event_id WHERE ae.alert_id = $1
              ORDER BY e.occurred_at DESC LIMIT 200`, [req.params.id]),
     select(`SELECT at, actor, action, details FROM audit_logs WHERE target_type = 'alert' AND target_id = $1 ORDER BY at`, [req.params.id]),

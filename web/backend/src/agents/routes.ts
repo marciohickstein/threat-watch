@@ -78,24 +78,27 @@ agentApi.post('/events/batch', authAgent, async (req, res) => {
 
   let inserted: unknown[] = [];
   if (valid.length) {
-    const cols = 11;
+    const cols = 14;
     const values = valid.map((_, i) => `(${Array.from({ length: cols }, (_, j) => `$${i * cols + j + 1}`).join(',')})`).join(',');
     const bind = valid.flatMap((v) => [agent.agentId, v.eventId, v.type, v.occurredAt, v.sourceIp, v.sourcePort,
-      v.username, v.method, v.reason, v.truncated, v.schemaVersion]);
+      v.username, v.method, v.reason, v.truncated, v.schemaVersion, v.service, v.httpStatus, v.path]);
     // ON CONFLICT: resent batches are acknowledged again without duplicating rows (spec AC02).
     // The outbox row is written in the same statement, so only newly stored events reach the detection worker, exactly once.
     inserted = await select(
       `WITH ins AS (
-         INSERT INTO events (agent_id, event_id, type, occurred_at, source_ip, source_port, username, method, reason, truncated, schema_version)
+         INSERT INTO events (agent_id, event_id, type, occurred_at, source_ip, source_port, username, method, reason, truncated, schema_version,
+                             service, http_status, path)
          VALUES ${values} ON CONFLICT (agent_id, event_id) DO NOTHING
          RETURNING id, event_id "eventId", type, occurred_at "occurredAt", host(source_ip) "sourceIp", source_port "sourcePort",
-                   username, method, reason, truncated),
+                   username, method, reason, truncated, service),
        ob AS (INSERT INTO outbox (event_id) SELECT id FROM ins)
        SELECT * FROM ins`,
       bind);
   }
-  if (inserted.length)
-    notify('events', inserted.map((r) => ({ ...(r as object), machineId: agent.machineId, machineName: agent.machineName })));
+  // HTTP requests are mostly normal traffic: they reach the dashboard only as alerts, never in the live event feed.
+  const ssh = (inserted as { service: string }[]).filter((r) => r.service === 'ssh');
+  if (ssh.length)
+    notify('events', ssh.map(({ service: _, ...r }) => ({ ...r, machineId: agent.machineId, machineName: agent.machineName })));
   // Every valid id is acknowledged, including ones already stored: the agent removes only acknowledged ids from its queue.
   res.json({ acceptedIds: valid.map((v) => v.eventId), rejectedIds });
 });

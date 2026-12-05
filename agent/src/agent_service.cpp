@@ -7,11 +7,13 @@
 #include <nlohmann/json.hpp>
 #include <random>
 #include <thread>
+#include <vector>
 
 #include "sshmon/collector.hpp"
 #include "sshmon/event.hpp"
 #include "sshmon/http_transport.hpp"
 #include "sshmon/log.hpp"
+#include "sshmon/nginx_parser.hpp"
 #include "sshmon/storage.hpp"
 
 namespace sshmon {
@@ -46,26 +48,59 @@ bool AgentService::waitFor(int64_t ms) {
 void AgentService::run() {
     log(Level::Info, "ssh-monitor-agent " SSHMON_VERSION " starting, agent " + cred_.agentId);
     Storage{cfg_.dbPath};  // run WAL switch + migrations once, before two connections race for the lock
-    std::thread collector([this] { collectLoop(); });
-    std::thread transport([this] { transportLoop(); });
-    collector.join();
-    transport.join();
+    std::vector<std::thread> threads;
+    slots_.emplace_back();
+    int64_t windowStart = 0, unknownInWindow = 0;
+    threads.emplace_back([this, &windowStart, &unknownInWindow, &slot = slots_.back()] {
+        collectLoop([this] { return makeCollector(cfg_); },
+                    [&](const RawEntry& e) -> std::optional<Storage::Item> {
+                        auto ev = parseSshMessage(e.message, e.timestampUs);
+                        if (!ev) return std::nullopt;
+                        if (ev->eventType == "unknown") {
+                            if (e.timestampUs - windowStart > 60000000) windowStart = e.timestampUs, unknownInWindow = 0;
+                            if (++unknownInWindow > kUnknownPerMinute) {
+                                ++unknownDropped_;  // counted and reported in the heartbeat
+                                return std::nullopt;
+                            }
+                        }
+                        std::string id = newUuidV4();
+                        return Storage::Item{id, toPayload(*ev, id)};
+                    },
+                    slot);
+    });
+    // shortcut: every HTTP request becomes an event and shares the SSH queue; a big HTTP backlog pauses SSH
+    // collection too (maxQueueBytes). Aggregate or sample here if access logs get busy.
+    for (const auto& path : cfg_.nginxAccessLogs) {
+        slots_.emplace_back();
+        threads.emplace_back([this, path, &slot = slots_.back()] {
+            collectLoop([path] { return std::make_unique<FileCollector>(path, true); },
+                        [](const RawEntry& e) -> std::optional<Storage::Item> {
+                            auto ev = parseNginxLine(e.message);
+                            if (!ev) return std::nullopt;
+                            std::string id = newUuidV4();
+                            return Storage::Item{id, toPayload(*ev, id)};
+                        },
+                        slot);
+        });
+    }
+    threads.emplace_back([this] { transportLoop(); });
+    for (auto& t : threads) t.join();
     log(Level::Info, "stopped");
 }
 
-void AgentService::collectLoop() {
+void AgentService::collectLoop(const MakeCollector& make, const ToItem& toItem, Slot& slot) {
     std::unique_ptr<Storage> db;
     std::unique_ptr<Collector> col;
-    int64_t windowStart = 0, unknownInWindow = 0, lastFullCheck = 0;
+    int64_t lastFullCheck = 0;
     bool full = false;
     while (!stopping_) {
         try {
             if (!col) {
                 db = std::make_unique<Storage>(cfg_.dbPath);
-                col = makeCollector(cfg_);
+                col = make();
                 col->start(db->checkpoint(col->source()), cfg_.backfill);
                 log(Level::Info, "collecting from " + col->source());
-                collectorState_ = kRunning;
+                slot.state = kRunning;
             }
             int64_t now = nowUs();
             if (now - lastFullCheck > 5000000) {
@@ -76,31 +111,20 @@ void AgentService::collectLoop() {
                        (st.oldestCreatedAt && std::time(nullptr) - st.oldestCreatedAt > cfg_.maxQueueAgeSec);
                 if (full != wasFull)
                     log(full ? Level::Error : Level::Info,
-                        full ? "queue limit reached: collection paused (nothing is discarded; source retention applies)"
-                             : "queue below limit: collection resumed");
-                collectorState_ = full ? kPaused : kRunning;
+                        col->source() + (full ? ": queue limit reached: collection paused (nothing is discarded; source retention applies)"
+                                              : ": queue below limit: collection resumed"));
+                slot.state = full ? kPaused : kRunning;
             }
             if (full) {
                 waitFor(5000);
                 continue;
             }
-            gaps_ = col->gaps.load();
+            slot.gaps = col->gaps.load();
             auto entries = col->poll(1000, static_cast<std::size_t>(cfg_.batchSize) * 5);
             if (entries.empty()) continue;
             std::vector<Storage::Item> items;
-            for (const auto& e : entries) {
-                auto ev = parseSshMessage(e.message, e.timestampUs);
-                if (!ev) continue;
-                if (ev->eventType == "unknown") {
-                    if (e.timestampUs - windowStart > 60000000) windowStart = e.timestampUs, unknownInWindow = 0;
-                    if (++unknownInWindow > kUnknownPerMinute) {
-                        ++unknownDropped_;  // counted and reported in the heartbeat
-                        continue;
-                    }
-                }
-                std::string id = newUuidV4();
-                items.push_back({id, toPayload(*ev, id)});
-            }
+            for (const auto& e : entries)
+                if (auto it = toItem(e)) items.push_back(std::move(*it));
             // The collector already moved past these entries: retry the write until it succeeds
             // (e.g. disk full). On shutdown the checkpoint was not advanced, so they are re-read.
             for (int failures = 0; !stopping_; ++failures) {
@@ -109,16 +133,16 @@ void AgentService::collectLoop() {
                     break;
                 } catch (const std::exception& ex) {
                     ++errors_;
-                    collectorState_ = kError;
+                    slot.state = kError;
                     logLimited(Level::Error, "persist", 60, std::string("cannot persist events: ") + ex.what());
                     waitFor(backoffMs(failures));
                 }
             }
-            collectorState_ = kRunning;
+            slot.state = kRunning;
             if (!items.empty()) lastEventUs_ = nowUs();
         } catch (const std::exception& ex) {
             ++errors_;
-            collectorState_ = kError;
+            slot.state = kError;
             logLimited(Level::Error, "collector", 60, std::string("collector error: ") + ex.what());
             col.reset();  // restart from the persisted checkpoint
             waitFor(10000);
@@ -128,6 +152,10 @@ void AgentService::collectLoop() {
 
 void AgentService::sendHeartbeat(HttpClient& http, Storage& db) {
     auto st = db.stats();
+    // Worst state and total gaps over all loops: one healthy loop must not hide a failing one.
+    int state = kStarting;
+    uint64_t gaps = 0;
+    for (const auto& sl : slots_) state = std::max(state, sl.state.load()), gaps += sl.gaps.load();
     nlohmann::json hb = {{"version", SSHMON_VERSION},
                          {"uptime", (nowUs() - startedUs_) / 1000000},
                          {"pendingEvents", st.pending},
@@ -137,8 +165,8 @@ void AgentService::sendHeartbeat(HttpClient& http, Storage& db) {
                          {"lastEvent", lastEventUs_ ? nlohmann::json(isoUtc(lastEventUs_)) : nlohmann::json(nullptr)},
                          {"errors", errors_.load()},
                          {"unknownDropped", unknownDropped_.load()},
-                         {"gaps", gaps_.load()},
-                         {"collectorStatus", kStates[collectorState_.load()]}};
+                         {"gaps", gaps},
+                         {"collectorStatus", kStates[state]}};
     auto r = http.postJson("/api/v1/agents/heartbeat", hb.dump(), cred_.secret);
     if (r.status < 200 || r.status >= 300)
         logLimited(Level::Warn, "heartbeat", 300, "heartbeat failed: " + (r.status ? "HTTP " + std::to_string(r.status) : r.error));

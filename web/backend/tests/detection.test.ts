@@ -5,7 +5,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { hashSecret, migrator, select, sequelize } from '../src/db.js';
-import { checkAgents, processOutbox } from '../src/detection/engine.js';
+import { checkAgents, isExploitPath, processOutbox } from '../src/detection/engine.js';
 import { sendNotifications } from '../src/notifications/email.js';
 
 const app = createApp();
@@ -19,6 +19,10 @@ const at = (sec: number) => new Date(base + sec * 1000).toISOString();
 const ev = (type: string, ip: string, user: string, sec: number, p = port++) => ({
   schemaVersion: 1, eventId: randomUUID(), service: 'ssh', eventType: type, timestamp: at(sec),
   sourceIp: ip, sourcePort: p, username: user, method: 'password',
+});
+const req = (ip: string, status: number, path: string, sec: number) => ({
+  schemaVersion: 1, eventId: randomUUID(), service: 'http', eventType: 'http_request', timestamp: at(sec),
+  sourceIp: ip, method: 'GET', httpStatus: status, path,
 });
 async function send(events: object[]) {
   for (let i = 0; i < events.length; i += 100)
@@ -203,4 +207,39 @@ test('email: a new alert is mailed once to its machine recipients; aggregation, 
 
   await put({ emails: [], security: true, operational: true }).expect(200);
   await test().expect(409);
+});
+
+test('http: scanner, exploit path, auth brute force and flood rules', async () => {
+  // 19 404s: below the scanner threshold; the 20th raises it. 200s from the same IP never count.
+  await send([...Array.from({ length: 19 }, (_, i) => req('198.51.100.20', 404, `/x${i}`, i)), req('198.51.100.20', 200, '/', 19)]);
+  assert.equal((await byRule('http_scanner')).length, 0);
+  await send([req('198.51.100.20', 404, '/x19', 20)]);
+  assert.equal((await byRule('http_scanner'))[0]?.count, 20);
+
+  // One request to an exploit path is enough, whatever the status; encoded traversal is caught too.
+  await send([req('198.51.100.21', 404, '/.env', 0), req('198.51.100.22', 200, '/static/%2E%2E%2Fetc/passwd', 0),
+    req('198.51.100.23', 200, '/environment', 0)]);
+  const exploit = await byRule('http_exploit_path');
+  assert.deepEqual(exploit.map((a) => a.sourceIp).sort(), ['198.51.100.21', '198.51.100.22']);
+
+  await send(Array.from({ length: 10 }, (_, i) => req('198.51.100.24', i % 2 ? 401 : 403, '/admin', i)));
+  assert.equal((await byRule('http_auth_bruteforce'))[0]?.count, 10);
+
+  await send(Array.from({ length: 299 }, (_, i) => req('198.51.100.25', 200, '/', i / 10)));
+  assert.equal((await byRule('http_flood')).length, 0);
+  await send([req('198.51.100.25', 200, '/', 30)]);
+  assert.equal((await byRule('http_flood'))[0]?.count, 300);
+  await send([req('198.51.100.25', 200, '/', 31)]); // open alert: joins it without re-reading the window
+  assert.equal((await byRule('http_flood'))[0]?.count, 301);
+
+  // HTTP events never feed the SSH rules.
+  assert.equal((await byRule('brute_force')).length, 0);
+});
+
+test('http: exploit paths are matched after decoding and normalization', () => {
+  for (const p of ['/.env', '/%2E%65nv', '/%252e%252e/etc/passwd', '/static/..\\..\\win.ini', '//.GIT//config', '/WP-LOGIN.PHP',
+    '/index.php?s=/Index/\\think\\app/invokefunction', '/%zz/.env'])
+    assert.ok(isExploitPath(p), p);
+  for (const p of ['/', '/environment', '/blog/git-tips', '/a%2Fb', '/%E2%9C%93'])
+    assert.ok(!isExploitPath(p), p);
 });

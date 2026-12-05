@@ -4,8 +4,20 @@ import { sequelize } from '../db.js';
 type Rule = { id: string; category: string; severity: string; enabled: boolean; threshold: number; window_sec: number };
 type Ev = {
   id: string; type: string; occurred_at: Date; source_ip: string | null; username: string | null;
-  machine_id: string; client_id: string;
+  machine_id: string; client_id: string; http_status: number | null; path: string | null;
 };
+
+// Paths only scanners and exploit kits ask for, matched on the target normalized the way a server would read it.
+const EXPLOIT_PATH = /\/\.env\b|\/\.git\/|wp-login\.php|xmlrpc\.php|phpmyadmin|\/cgi-bin\/|\.\.\/|\/vendor\/phpunit\/|invokefunction|xdebug_session_start/;
+export function isExploitPath(path: string) {
+  // Percent-decode until stable (catches %252e double encoding); byte-wise, so bad escapes or UTF-8 never throw.
+  for (let i = 0; i < 5; i++) {
+    const d = path.replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+    if (d === path) break;
+    path = d;
+  }
+  return EXPLOIT_PATH.test(path.replaceAll('\\', '/').replace(/\/{2,}/g, '/').toLowerCase());
+}
 
 const q = <T extends object>(t: Transaction, sql: string, bind: unknown[] = []) =>
   sequelize.query<T>(sql, { bind, type: QueryTypes.SELECT, transaction: t });
@@ -18,8 +30,8 @@ async function loadRules(t: Transaction) {
 // Failed attempts from one IP against one machine in (T - window, T].
 // sshd logs "Invalid user X" and then "Failed password for invalid user X" for the same attempt: an invalid_user only
 // counts when no authentication_failed from the same IP:port is near it, so one attempt is never counted twice (spec §7).
-// shortcut: windows end at the event's own time, which relies on the agent's FIFO delivery; use sliding windows if
-// events start arriving out of order (multiple collectors per machine).
+// shortcut: windows end at the event's own time, which relies on the agent's FIFO delivery per collector (SSH and
+// HTTP rules never count each other's events); use sliding windows if one service gets several out-of-order collectors.
 function failures(t: Transaction, ev: Ev, windowSec: number, username?: string) {
   return q<{ id: string; username: string | null }>(t,
     `SELECT e.id, e.username FROM events e
@@ -33,6 +45,17 @@ function failures(t: Transaction, ev: Ev, windowSec: number, username?: string) 
              AND f.source_ip = e.source_ip AND f.source_port IS NOT DISTINCT FROM e.source_port
              AND f.occurred_at BETWEEN e.occurred_at - interval '2 minutes' AND e.occurred_at + interval '2 minutes')))`,
     [ev.machine_id, ev.source_ip, ev.occurred_at, windowSec, ...(username !== undefined ? [username] : [])]);
+}
+
+// HTTP requests from one IP against one machine in (T - window, T], optionally only some response statuses.
+function httpRequests(t: Transaction, ev: Ev, windowSec: number, statuses?: number[]) {
+  return q<{ id: string; path: string | null }>(t,
+    `SELECT e.id, e.path FROM events e
+      WHERE e.agent_id IN (SELECT id FROM agents WHERE machine_id = $1)
+        AND e.source_ip = $2 AND e.type = 'http_request'
+        AND e.occurred_at > $3::timestamptz - make_interval(secs => $4) AND e.occurred_at <= $3::timestamptz
+        ${statuses ? 'AND e.http_status = ANY($5::int[])' : ''}`,
+    [ev.machine_id, ev.source_ip, ev.occurred_at, windowSec, ...(statuses ? [statuses] : [])]);
 }
 
 // Creates the alert or aggregates into the unresolved one with the same fingerprint; evidence is idempotent
@@ -82,6 +105,30 @@ async function evaluate(t: Transaction, ev: Ev, rules: Map<string, Rule>): Promi
     }
   }
 
+  if (ev.type === 'http_request') {
+    // Floods and scans bring thousands of requests per window: once the alert is open, each new qualifying request
+    // only joins it, instead of re-reading (and re-linking) the whole window for every event.
+    const hit = async (rule: Rule, window: () => Promise<string[]>) => {
+      const open = await q(t, `SELECT 1 FROM alerts WHERE fingerprint = $1 AND status <> 'resolved'`, [fp(rule.id)]);
+      const evidence = open.length ? [ev.id] : await window();
+      if (open.length || evidence.length >= rule.threshold) {
+        await raise(t, rule, ev, fp(rule.id), evidence, null);
+        changed = true;
+      }
+    };
+    const counted: [string, number[] | undefined][] = [['http_scanner', [404]], ['http_auth_bruteforce', [401, 403]], ['http_flood', undefined]];
+    for (const [id, statuses] of counted) {
+      const rule = rules.get(id);
+      // Only a request with a matching status can count: skip the others.
+      if (rule && (!statuses || statuses.includes(ev.http_status ?? 0)))
+        await hit(rule, async () => (await httpRequests(t, ev, rule.window_sec, statuses)).map((r) => r.id));
+    }
+    const exploit = rules.get('http_exploit_path');
+    if (exploit && ev.path !== null && isExploitPath(ev.path))
+      await hit(exploit, async () =>
+        (await httpRequests(t, ev, exploit.window_sec)).filter((r) => r.path !== null && isExploitPath(r.path)).map((r) => r.id));
+  }
+
   // A successful login alone is never an alert; only when it follows repeated failures for the same user and IP (AC05).
   const laf = rules.get('login_after_failures');
   if (laf && ev.type === 'authentication_accepted' && ev.username !== null) {
@@ -100,7 +147,7 @@ export async function processOutbox(limit = 500): Promise<number> {
   return sequelize.transaction(async (t) => {
     const rules = await loadRules(t);
     const rows = await q<Ev>(t,
-      `SELECT e.id, e.type, e.occurred_at, host(e.source_ip) source_ip, e.username, m.id machine_id, m.client_id
+      `SELECT e.id, e.type, e.occurred_at, host(e.source_ip) source_ip, e.username, e.http_status, e.path, m.id machine_id, m.client_id
          FROM outbox o JOIN events e ON e.id = o.event_id JOIN agents a ON a.id = e.agent_id JOIN machines m ON m.id = a.machine_id
         ORDER BY o.event_id LIMIT $1 FOR UPDATE OF o SKIP LOCKED`, [limit]);
     let changed = false;

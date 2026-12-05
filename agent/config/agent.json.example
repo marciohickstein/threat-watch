@@ -3,6 +3,7 @@
   "caFile": null,
   "source": "auto",
   "logFiles": ["/var/log/auth.log", "/var/log/secure"],
+  "nginxAccessLogs": [],
   "backfill": false,
   "dbPath": "/var/lib/ssh-monitor/events.db",
   "credentialPath": "/var/lib/ssh-monitor/credential.json",

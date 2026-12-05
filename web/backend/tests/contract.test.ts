@@ -72,6 +72,26 @@ test('batch: mixed valid/invalid, resend does not duplicate (AC02)', async () =>
   assert.deepEqual((await row(good[3]!.eventId))[0], { username: 'x'.repeat(512), truncated: true }, 'long username is cut, not rejected');
 });
 
+test('batch: http events are validated, stored, and kept out of the events list and dashboard', async () => {
+  const http = (over: Record<string, unknown> = {}) => ev({ service: 'http', eventType: 'http_request', sourcePort: undefined,
+    username: undefined, method: 'GET', httpStatus: 404, path: '/.env?x=1', ...over });
+  const good = [http(), http({ path: '/' + 'a'.repeat(2047) })];
+  const bad = [http({ service: 'ssh' }), ev({ service: 'http' }), http({ service: 'smtp' }), http({ httpStatus: undefined }),
+    http({ httpStatus: 999 }), http({ path: '/' + 'a'.repeat(2048) })];
+  const r = await api().post('/api/v1/events/batch').set('Authorization', `Bearer ${credential}`)
+    .send({ events: [...good, ...bad] }).expect(200);
+  assert.deepEqual(r.body.acceptedIds, good.map((e) => e.eventId));
+  assert.equal(r.body.rejectedIds.length, bad.length);
+  const [row] = await select('SELECT service, http_status, path, method FROM events WHERE event_id = $1', [good[0]!.eventId]);
+  assert.deepEqual(row, { service: 'http', http_status: 404, path: '/.env?x=1', method: 'GET' });
+
+  const listed = (await api().get('/api/events?limit=200').expect(200)).body.events as { eventId: string }[];
+  assert.ok(!listed.some((e) => e.eventId === good[0]!.eventId), 'http requests are not listed as events');
+  await api().get('/api/events?type=http_request').expect(400);
+  const d = (await api().get('/api/dashboard?hours=2160').expect(200)).body;
+  assert.ok(!d.byType.some((t: { type: string }) => t.type === 'http_request'));
+});
+
 test('batch: envelope limits and credentials', async () => {
   const auth = `Bearer ${credential}`;
   await api().post('/api/v1/events/batch').set('Authorization', auth).send({ events: [] }).expect(400);

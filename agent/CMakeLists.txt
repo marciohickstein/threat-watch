@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ssh-monitor-agent VERSION 0.1.0 LANGUAGES CXX)
+project(ssh-monitor-agent VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,6 +25,7 @@ endif()
 
 add_library(sshmon_core STATIC
   src/parsers/ssh_parser.cpp
+  src/parsers/nginx_parser.cpp
   src/parsers/event.cpp
   src/storage/storage.cpp
   src/collectors/journal_collector.cpp
@@ -46,7 +47,8 @@ set_target_properties(ssh-monitor-agent PROPERTIES POSITION_INDEPENDENT_CODE ON)
 include(CTest)
 if(BUILD_TESTING)
   find_package(GTest REQUIRED)
-  add_executable(unit_tests tests/unit/test_parser.cpp tests/unit/test_storage.cpp tests/unit/test_file_collector.cpp)
+  add_executable(unit_tests tests/unit/test_parser.cpp tests/unit/test_storage.cpp tests/unit/test_file_collector.cpp
+                            tests/unit/test_nginx_parser.cpp)
   target_link_libraries(unit_tests PRIVATE sshmon_core GTest::gtest_main)
   target_compile_definitions(unit_tests PRIVATE SSHMON_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
   include(GoogleTest)

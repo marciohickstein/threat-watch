@@ -7,7 +7,8 @@ export type Alert = {
 };
 type Detail = Alert & {
   distinctUsers: number;
-  evidence: { id: string; type: string; occurredAt: string; sourceIp: string | null; sourcePort: number | null; username: string | null }[];
+  evidence: { id: string; type: string; occurredAt: string; sourceIp: string | null; sourcePort: number | null; username: string | null;
+    method: string | null; httpStatus: number | null; path: string | null }[];
   history: { at: string; actor: string; action: string; details: { comment?: string | null } | null }[];
 };
 
@@ -90,10 +91,10 @@ function AlertRow({ a, expanded, onShow, onChange }: {
             )}
             {expanded.evidence.length > 0 && (
               <table>
-                <thead><tr><th>Evidência</th><th>Tipo</th><th>IP:porta</th><th>Usuário</th></tr></thead>
+                <thead><tr><th>Evidência</th><th>Tipo</th><th>IP:porta</th><th>Usuário / requisição</th></tr></thead>
                 <tbody>
                   {expanded.evidence.map((e) => (
-                    <tr key={e.id}><td className="mono">{fmt(e.occurredAt)}</td><td><span className={`type ${e.type}`}>{e.type}</span></td><td className="ip">{e.sourceIp}:{e.sourcePort ?? '—'}</td><td className="mono">{e.username ?? '—'}</td></tr>
+                    <tr key={e.id}><td className="mono">{fmt(e.occurredAt)}</td><td><span className={`type ${e.type}`}>{e.type}</span></td><td className="ip">{e.sourceIp}:{e.sourcePort ?? '—'}</td><td className="mono">{e.httpStatus !== null ? `${e.httpStatus} ${e.method ?? ''} ${e.path ?? ''}` : (e.username ?? '—')}</td></tr>
                   ))}
                 </tbody>
               </table>

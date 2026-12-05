@@ -47,6 +47,7 @@ bool FileCollector::openFile(const std::string& path, off_t offset) {
     offset_ = offset;
     lineBytes_ = 0;
     pending_.clear();
+    tail_.clear();
     return true;
 }
 
@@ -83,6 +84,7 @@ void FileCollector::checkRotation() {
         offset_ = 0;
         lineBytes_ = 0;
         pending_.clear();
+        tail_.clear();
         return;
     }
     // Called only at EOF of the current fd, so the old file is fully drained before switching.
@@ -111,14 +113,22 @@ std::vector<RawEntry> FileCollector::poll(int timeoutMs, std::size_t maxEntries)
             std::size_t start = 0;
             for (std::size_t i = 0; i < static_cast<std::size_t>(n); ++i) {
                 if (buf[i] != '\n') continue;
-                std::string line = pending_;
+                std::string line = pending_ + tail_;
                 line.append(buf + start, i - start);
+                tail_.clear();
                 offset_ += lineBytes_ + static_cast<off_t>(i - start + 1);
                 pending_.clear();
                 lineBytes_ = 0;
                 start = i + 1;
+                if (raw_ && line.size() > kMaxMessageBytes + 256)
+                    // The status sits after the request in nginx lines: keep head + tail, or a padded line hides it.
+                    line = line.substr(0, kMaxMessageBytes + 256 - kRawTailBytes) + line.substr(line.size() - kRawTailBytes);
                 // Keep one extra byte past the limit so the parser flags truncation.
                 if (line.size() > kMaxMessageBytes + 256) line.resize(kMaxMessageBytes + 256);
+                if (raw_) {
+                    out.push_back({std::move(line), nowUs(), position()});
+                    continue;
+                }
                 auto l = parseSyslogLine(line, nowUs());
                 if (l && (l->ident == "sshd" || l->ident == "sshd-session"))
                     out.push_back({std::move(l->message), l->timestampUs, position()});
@@ -127,6 +137,10 @@ std::vector<RawEntry> FileCollector::poll(int timeoutMs, std::size_t maxEntries)
             std::size_t rest = static_cast<std::size_t>(n) - start;
             std::size_t room = kMaxMessageBytes + 256 > pending_.size() ? kMaxMessageBytes + 256 - pending_.size() : 0;
             pending_.append(buf + start, std::min(rest, room));
+            if (raw_ && rest > room) {  // overflow of a long raw line: remember only its last kRawTailBytes
+                tail_.append(buf + start + room, rest - room);
+                if (tail_.size() > kRawTailBytes) tail_.erase(0, tail_.size() - kRawTailBytes);
+            }
             lineBytes_ += static_cast<off_t>(rest);
         }
         if (out.empty() && round == 0) std::this_thread::sleep_for(std::chrono::milliseconds(timeoutMs));

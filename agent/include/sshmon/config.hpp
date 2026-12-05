@@ -14,6 +14,9 @@ struct Config {
     std::string caFile;          // optional CA bundle replacing the system one (private PKI); TLS verification is never disabled
     std::string source = "auto"; // auto | journal | file
     std::vector<std::string> logFiles = {"/var/log/auth.log", "/var/log/secure"};
+    // nginx access logs ("combined" format) to monitor; empty = HTTP monitoring off.
+    // Never list the threat-watch vhost's own log: every batch sent would log a line -> event -> endless loop.
+    std::vector<std::string> nginxAccessLogs;
     bool backfill = false;
     std::string dbPath = "/var/lib/ssh-monitor/events.db";
     std::string credentialPath = "/var/lib/ssh-monitor/credential.json";

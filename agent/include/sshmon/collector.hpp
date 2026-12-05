@@ -50,7 +50,8 @@ private:
 
 class FileCollector : public Collector {
 public:
-    explicit FileCollector(std::string path) : path_(std::move(path)) {}
+    // raw: return every line as-is (nginx access.log) instead of only sshd syslog lines.
+    explicit FileCollector(std::string path, bool raw = false) : path_(std::move(path)), raw_(raw) {}
     ~FileCollector() override;
     std::string source() const override { return "file:" + path_; }
     void start(const std::optional<std::string>& checkpoint, bool backfill) override;
@@ -61,12 +62,15 @@ private:
     bool openFile(const std::string& path, off_t offset);
     void checkRotation();
     std::string path_;
+    bool raw_;
     int fd_ = -1;
     dev_t dev_ = 0;
     ino_t ino_ = 0;
     off_t offset_ = 0;       // end of the last complete line consumed
     off_t lineBytes_ = 0;    // bytes of the current unterminated line already read (may exceed pending_)
     std::string pending_;    // first bytes of that line, capped
+    std::string tail_;       // raw mode: last bytes of that line past the cap
+    static constexpr std::size_t kRawTailBytes = 4096;
 };
 
 // "journal"/"auto" -> journald; "file" -> first existing entry of logFiles.
