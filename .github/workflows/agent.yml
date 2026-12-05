@@ -17,8 +17,6 @@ env:
 jobs:
   build-test:
     runs-on: ubuntu-22.04  # oldest priority target: its GLIBC keeps the binary portable to 22.04/24.04/Debian 12
-    permissions:
-      contents: write  # gh release create on v* tags
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $DEPS
@@ -35,21 +33,6 @@ jobs:
         with:
           name: deb-ubuntu22.04-amd64
           path: build/*.deb
-      # Machines update from releases/latest/download/{VERSION,ssh-monitor-agent_amd64.deb}: fixed names, no JSON.
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          deb=$(ls build/ssh-monitor-agent_*_amd64.deb)
-          version=$(dpkg-deb -f "$deb" Version)
-          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
-            echo "tag $GITHUB_REF_NAME does not match the package version $version (agent/CMakeLists.txt)" >&2; exit 1
-          fi
-          cp "$deb" ssh-monitor-agent_amd64.deb
-          echo "$version" > VERSION
-          gh release create "$GITHUB_REF_NAME" "$deb" ssh-monitor-agent_amd64.deb VERSION \
-            --title "ssh-monitor-agent $version" --generate-notes
 
   sanitizers:
     runs-on: ubuntu-24.04
@@ -85,3 +68,31 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $DEPS
       - run: cmake -S agent -B build -DBUILD_TESTING=OFF && cmake --build build -j
       - uses: github/codeql-action/analyze@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+
+  # Separate job: the write token exists only on tag runs, and only after every check passed.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-test, sanitizers, fuzz, codeql]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write  # gh release create
+    steps:
+      # Machines update from releases/latest/download/{VERSION,ssh-monitor-agent_amd64.deb}: fixed names, no JSON.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: deb-ubuntu22.04-amd64
+          path: build
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}  # no checkout in this job
+        run: |
+          deb=$(ls build/ssh-monitor-agent_*_amd64.deb)
+          version=$(dpkg-deb -f "$deb" Version)
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match the package version $version (agent/CMakeLists.txt)" >&2; exit 1
+          fi
+          cp "$deb" ssh-monitor-agent_amd64.deb
+          echo "$version" > VERSION
+          gh release create "$GITHUB_REF_NAME" "$deb" ssh-monitor-agent_amd64.deb VERSION \
+            --title "ssh-monitor-agent $version" --generate-notes
