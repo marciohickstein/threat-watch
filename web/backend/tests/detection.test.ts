@@ -37,7 +37,7 @@ before(async () => {
   await migrator.up();
 });
 beforeEach(async () => {
-  await sequelize.query('TRUNCATE events, outbox, alert_events, alerts, audit_logs, enrollment_tokens, agents, machines, clients CASCADE');
+  await sequelize.query('TRUNCATE events, outbox, alert_events, alerts, audit_logs, enrollment_tokens, agents, machines, clients, ip_allowlist CASCADE');
   const [c] = await select<{ id: string }>(`INSERT INTO clients (name) VALUES ('acme') RETURNING id`);
   const [m] = await select<{ id: string }>(`INSERT INTO machines (client_id, name, hostname) VALUES ($1, 'web-01', 'srv') RETURNING id`, [c!.id]);
   await sequelize.query(`INSERT INTO agents (machine_id, credential_hash, last_seen) VALUES ($1, $2, now())`, { bind: [m!.id, hashSecret(credential)] });
@@ -67,6 +67,28 @@ test('brute force: 10 failures in 60 s raise one alert that aggregates; resend a
   // Spread out (one per 10 s) from another IP: never 10 inside 60 s.
   await send(Array.from({ length: 20 }, (_, i) => ev('authentication_failed', '198.51.100.2', 'x', 100 + i * 10)));
   assert.equal((await byRule('brute_force')).length, 1);
+});
+
+test('allowlist: listed IPs and networks never alert, their events are kept; removing the entry re-enables detection', async () => {
+  const add = (cidr: string, note?: string) => request(app).post('/api/allowlist').send({ cidr, note });
+  assert.equal((await add('10.9.0.0/16', 'VPN').expect(201)).body.cidr, '10.9.0.0/16');
+  assert.equal((await add('198.51.100.8').expect(201)).body.cidr, '198.51.100.8', 'a single IP is shown without /32');
+  await add('10.9.0.0/16').expect(409);
+  await add('10.9.0.1/16').expect(400); // host bits past the mask: ambiguous, refused
+  await add('not-an-ip').expect(400);
+  await add('').expect(400);
+
+  const tenFrom = (ip: string, from: number) => Array.from({ length: 10 }, (_, i) => ev('authentication_failed', ip, 'root', from + i));
+  await send([...tenFrom('10.9.1.1', 0), ...tenFrom('198.51.100.8', 0)]);
+  assert.equal((await alerts()).length, 0, 'allowlisted sources raise nothing');
+  const [stored] = await select<{ n: number }>(`SELECT count(*)::int n FROM events WHERE host(source_ip) IN ('10.9.1.1', '198.51.100.8')`);
+  assert.equal(stored!.n, 20, 'their events are still stored');
+
+  await request(app).delete(`/api/allowlist/${encodeURIComponent('10.9.0.0/16')}`).expect(200);
+  await request(app).delete(`/api/allowlist/${encodeURIComponent('10.9.0.0/16')}`).expect(404);
+  assert.deepEqual((await request(app).get('/api/allowlist').expect(200)).body.map((r: { cidr: string }) => r.cidr), ['198.51.100.8']);
+  await send(tenFrom('10.9.1.1', 1000));
+  assert.equal((await byRule('brute_force')).length, 1, 'detection resumes once the entry is removed');
 });
 
 test('invalid_user + authentication_failed for the same attempt count once', async () => {
