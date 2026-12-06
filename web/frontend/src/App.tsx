@@ -180,6 +180,8 @@ export function App() {
         </div>
       </section>
 
+      <Allowlist />
+
       <section className="section intel">
         <RankPanel title="IPs ofensivos · 24h" rows={dash?.topIps.map((r) => [r.ip, r.n]) ?? []}
           onPick={(ip) => setFilters({ ...filters, ip })} />
@@ -312,6 +314,66 @@ function NotifyForm({ m, onSaved, onCancel }: { m: Machine; onSaved: () => void;
         )}
       </p>
     </form>
+  );
+}
+
+type AllowEntry = { cidr: string; note: string; createdAt: string };
+
+// IPs/networks that never raise security alerts. Their events still show in the stream, dashboard and map.
+function Allowlist() {
+  const [rows, setRows] = useState<AllowEntry[]>([]);
+  const [cidr, setCidr] = useState('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try { setRows(await get<AllowEntry[]>('/api/allowlist')); } catch (e) { setError(String(e)); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const r = await fetch('/api/allowlist', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cidr, note }),
+    });
+    if (r.ok) { setCidr(''); setNote(''); setError(null); load(); return; }
+    setError(r.status === 409 ? 'Esse IP/rede já está na lista.'
+      : r.status === 400 ? 'IP ou rede inválida. Use 203.0.113.7 ou 203.0.113.0/24 (sem bits de host depois da máscara).'
+      : `Não foi possível adicionar (HTTP ${r.status})`);
+  };
+  const remove = async (c: string) => {
+    const r = await fetch(`/api/allowlist/${encodeURIComponent(c)}`, { method: 'DELETE' });
+    if (r.ok || r.status === 404) { setError(null); load(); } else setError(`Não foi possível remover (HTTP ${r.status})`);
+  };
+  return (
+    <section className="section">
+      <h2>IPs ignorados</h2>
+      <p className="muted">Não geram alertas de segurança nem e-mails. Os eventos continuam registrados. Alertas já abertos para esses IPs não são fechados sozinhos.</p>
+      <form className="filters" onSubmit={add}>
+        <label>IP ou rede (CIDR)
+          <input type="text" value={cidr} placeholder="203.0.113.0/24" maxLength={64} required onChange={(e) => setCidr(e.target.value)} />
+        </label>
+        <label>Descrição
+          <input type="text" size={30} value={note} placeholder="VPN do escritório" maxLength={200} onChange={(e) => setNote(e.target.value)} />
+        </label>
+        <button type="submit">Adicionar</button>
+      </form>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="sheet">
+        <table>
+          <thead><tr><th>IP / rede</th><th>Descrição</th><th>Adicionado</th><th /></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.cidr}>
+                <td className="ip">{r.cidr}</td>
+                <td>{r.note || '—'}</td>
+                <td className="mono">{fmt(r.createdAt)}</td>
+                <td><button className="link" onClick={() => remove(r.cidr)} aria-label={`Remover ${r.cidr}`}>remover</button></td>
+              </tr>
+            ))}
+            {!rows.length && <tr className="empty"><td colSpan={4}>Nenhum IP ignorado.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 

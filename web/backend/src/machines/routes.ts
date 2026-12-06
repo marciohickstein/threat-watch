@@ -2,7 +2,7 @@ import { Router } from 'express';
 // shortcut: geoip-lite keeps its bundled GeoLite DB in RAM (~115 MB RSS) and ages with the package; switch to a
 // refreshed MaxMind mmdb (`npm run updatedb` with a license key) if accuracy or memory starts to matter.
 import geoip from 'geoip-lite';
-import { QueryTypes } from 'sequelize';
+import { QueryTypes, type Transaction } from 'sequelize';
 import { select, sequelize } from '../db.js';
 import { EVENT_TYPES } from '../events/validate.js';
 
@@ -76,6 +76,58 @@ adminApi.post('/machines/:id/notifications/test', async (req, res) => {
   if (result === 404) return res.status(404).json({ error: 'not_found' });
   if (result === 409) return res.status(409).json({ error: 'no_recipients' });
   res.status(202).json({ ok: true });
+});
+
+// IP allowlist: events from these IPs/networks are stored but never raise security alerts (checked by the worker).
+// A single IP is shown without its /32 or /128.
+const ALLOW_SQL = `SELECT CASE WHEN masklen(cidr) = (CASE family(cidr) WHEN 4 THEN 32 ELSE 128 END) THEN host(cidr) ELSE cidr::text END cidr,
+                          note, created_at "createdAt" FROM ip_allowlist`;
+const audit = (action: string, row: { cidr: string }, t: Transaction) =>
+  sequelize.query(`INSERT INTO audit_logs (actor, action, target_type, target_id, details) VALUES ('local-admin', $1, 'ip_allowlist', $2, $3)`,
+    { bind: [action, row.cidr, JSON.stringify(row)], transaction: t });
+// Postgres parses the address: invalid input (or host bits set past the mask, e.g. 10.0.0.1/8) is a 400, not a 500.
+const badCidr = (err: unknown) => (err as { parent?: { code?: string } }).parent?.code === '22P02';
+
+adminApi.get('/allowlist', async (_req, res) => {
+  res.json(await select(`${ALLOW_SQL} ORDER BY ip_allowlist.cidr`)); // network order, not text order
+});
+
+adminApi.post('/allowlist', async (req, res) => {
+  const { cidr, note = '' } = req.body ?? {};
+  if (typeof cidr !== 'string' || !cidr.trim() || cidr.length > 64) return res.status(400).json({ error: 'cidr' });
+  if (typeof note !== 'string' || note.length > 200) return res.status(400).json({ error: 'note' });
+  try {
+    const rows = await sequelize.transaction(async (t) => {
+      const r = await sequelize.query(
+        `WITH ins AS (INSERT INTO ip_allowlist (cidr, note) VALUES ($1::cidr, $2) ON CONFLICT DO NOTHING RETURNING *)
+         ${ALLOW_SQL.replace('FROM ip_allowlist', 'FROM ins')}`,
+        { bind: [cidr.trim(), note.trim()], type: QueryTypes.SELECT, transaction: t });
+      if (r.length) await audit('allowlist.add', r[0] as { cidr: string }, t);
+      return r;
+    });
+    if (!rows.length) return res.status(409).json({ error: 'exists' });
+    res.status(201).json(rows[0]);
+  } catch (err) {
+    if (badCidr(err)) return res.status(400).json({ error: 'cidr' });
+    throw err;
+  }
+});
+
+// The address goes URL-encoded in the path (10.0.0.0%2F8).
+adminApi.delete('/allowlist/:cidr', async (req, res) => {
+  try {
+    const removed = await sequelize.transaction(async (t) => {
+      const r = await sequelize.query(`DELETE FROM ip_allowlist WHERE cidr = $1::cidr RETURNING cidr::text cidr, note`,
+        { bind: [req.params.cidr], type: QueryTypes.SELECT, transaction: t });
+      if (r.length) await audit('allowlist.remove', r[0] as { cidr: string }, t);
+      return r.length;
+    });
+    if (!removed) return res.status(404).json({ error: 'not_found' });
+    res.json({ ok: true });
+  } catch (err) {
+    if (badCidr(err)) return res.status(400).json({ error: 'cidr' });
+    throw err;
+  }
 });
 
 // Cursor pagination on (occurred_at, id); filters combine with AND.

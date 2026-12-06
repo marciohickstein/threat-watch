@@ -43,6 +43,11 @@ One unresolved alert per rule/machine/IP(/user) aggregates new evidence. `invali
 of the same attempt (same IP:port) count once. Alerts: `GET /api/alerts`, `GET /api/alerts/:id`,
 `PATCH /api/alerts/:id {status: acknowledged|resolved, comment}` — every change goes to `audit_logs`.
 
+**Ignored IPs (allowlist):** events from a listed IP or CIDR are stored but never raise security alerts (or emails).
+Global, edited in the dashboard (IPs ignorados) or via `GET /api/allowlist`, `POST /api/allowlist {cidr, note}`,
+`DELETE /api/allowlist/:cidr` (URL-encoded, e.g. `10.0.0.0%2F8`). Takes effect for events processed after the change;
+alerts already open stay open until resolved. Changes go to `audit_logs`.
+
 ## Email notifications
 
 The worker emails each **new** alert (not its later aggregations, acks or resolution) to the recipients of its machine.

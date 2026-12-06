@@ -4,7 +4,7 @@ import { sequelize } from '../db.js';
 type Rule = { id: string; category: string; severity: string; enabled: boolean; threshold: number; window_sec: number };
 type Ev = {
   id: string; type: string; occurred_at: Date; source_ip: string | null; username: string | null;
-  machine_id: string; client_id: string; http_status: number | null; path: string | null;
+  machine_id: string; client_id: string; http_status: number | null; path: string | null; allowlisted: boolean;
 };
 
 // Paths only scanners and exploit kits ask for, matched on the target normalized the way a server would read it.
@@ -82,7 +82,7 @@ async function raise(t: Transaction, rule: Rule, ev: Ev, fingerprint: string, ev
 
 // Returns true when any alert was created or updated.
 async function evaluate(t: Transaction, ev: Ev, rules: Map<string, Rule>): Promise<boolean> {
-  if (!ev.source_ip) return false;
+  if (!ev.source_ip || ev.allowlisted) return false;
   const fp = (rule: string, ...parts: string[]) => [rule, ev.machine_id, ev.source_ip, ...parts].join(':');
   let changed = false;
 
@@ -147,7 +147,8 @@ export async function processOutbox(limit = 500): Promise<number> {
   return sequelize.transaction(async (t) => {
     const rules = await loadRules(t);
     const rows = await q<Ev>(t,
-      `SELECT e.id, e.type, e.occurred_at, host(e.source_ip) source_ip, e.username, e.http_status, e.path, m.id machine_id, m.client_id
+      `SELECT e.id, e.type, e.occurred_at, host(e.source_ip) source_ip, e.username, e.http_status, e.path, m.id machine_id, m.client_id,
+              EXISTS (SELECT 1 FROM ip_allowlist w WHERE e.source_ip <<= w.cidr) allowlisted
          FROM outbox o JOIN events e ON e.id = o.event_id JOIN agents a ON a.id = e.agent_id JOIN machines m ON m.id = a.machine_id
         ORDER BY o.event_id LIMIT $1 FOR UPDATE OF o SKIP LOCKED`, [limit]);
     let changed = false;
