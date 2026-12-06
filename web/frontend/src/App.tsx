@@ -336,7 +336,7 @@ function Allowlist() {
     });
     if (r.ok) { setCidr(''); setNote(''); setError(null); load(); return; }
     setError(r.status === 409 ? 'Esse IP/rede já está na lista.'
-      : r.status === 400 ? 'IP ou rede inválida. Use 203.0.113.7 ou 10.0.0.0/8 (sem bits de host depois da máscara).'
+      : r.status === 400 ? 'IP ou rede inválida. Use 203.0.113.7 ou 203.0.113.0/24 (sem bits de host depois da máscara).'
       : `Não foi possível adicionar (HTTP ${r.status})`);
   };
   const remove = async (c: string) => {
@@ -349,7 +349,7 @@ function Allowlist() {
       <p className="muted">Não geram alertas de segurança nem e-mails. Os eventos continuam registrados. Alertas já abertos para esses IPs não são fechados sozinhos.</p>
       <form className="filters" onSubmit={add}>
         <label>IP ou rede (CIDR)
-          <input type="text" value={cidr} placeholder="10.0.0.0/8" maxLength={64} required onChange={(e) => setCidr(e.target.value)} />
+          <input type="text" value={cidr} placeholder="203.0.113.0/24" maxLength={64} required onChange={(e) => setCidr(e.target.value)} />
         </label>
         <label>Descrição
           <input type="text" size={30} value={note} placeholder="VPN do escritório" maxLength={200} onChange={(e) => setNote(e.target.value)} />
